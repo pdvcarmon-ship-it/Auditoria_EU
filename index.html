@@ -66,6 +66,10 @@ input,select{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-r
 .sub{font-weight:700;font-size:13px;color:#166534;margin:14px 0 2px;border-bottom:1px solid #eee;padding-bottom:2px}
 textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radius:8px;font-size:15px;font-family:inherit}
 .row .sup{flex:1;display:none}
+.row{flex-wrap:wrap;align-items:flex-start}.row .modo{flex:0 0 auto;width:auto;padding:10px 4px}
+.row .crow{flex:1 0 100%;display:none;gap:6px}.row .crow input{flex:1;min-width:0}.row .crow .huso{flex:0 0 78px;width:78px}.row .crow .geo{margin:4px 0!important;flex:0 0 auto}
+.pin{width:22px;height:22px;background:#facc15;border:2px solid #854d0e;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.pin:after{content:'';position:absolute;width:8px;height:8px;background:#854d0e;border-radius:50%;top:5px;left:5px}
 .vfoot{position:sticky;bottom:-16px;background:#fff;padding:10px 0 4px;margin-top:10px;border-top:1px solid #eee}
 </style></head>
 <body>
@@ -322,6 +326,14 @@ function draw(){
  const grp=new Map();
  PARS.forEach(p=>{
   if(!p.geom||!pasa(p))return;
+  if(isPt(p)){
+   const ll=L.latLng(p.geom.coordinates[1],p.geom.coordinates[0]);
+   const m=L.marker(ll,{icon:PIN});
+   m.bindTooltip(esc(expName(p.expediente_id)),{permanent:true,direction:'right',offset:[10,-12],className:'plab'});
+   m.on('click',()=>openPopup(p)).addTo(layer);
+   const o=grp.get(p.expediente_id)||{b:L.latLngBounds([]),m2:0,n:0,pt:0};
+   o.b.extend(ll);o.pt=(o.pt||0)+1;grp.set(p.expediente_id,o);return;
+  }
   const c=COLOR[p.estado]||COLOR.pendiente;
   const g=L.geoJSON(p.geom,{style:{color:c,fillColor:c,fillOpacity:.45,weight:2}});
   g.eachLayer(l=>l.bindTooltip(esc(expName(p.expediente_id))+'<br><span>'+geomHa(p.geom)+'</span>',{permanent:true,direction:'center',className:'plab'}));
@@ -331,17 +343,17 @@ function draw(){
  });
  grp.forEach((o,id)=>{
   L.marker(o.b.getCenter(),{interactive:false,keyboard:false,icon:L.divIcon({className:'elabwrap',iconSize:[0,0],
-   html:'<div class="elab">'+esc(expName(id))+'<br><span>'+fmtHa(o.m2)+' · '+o.n+' parc.</span></div>'})}).addTo(elabs);
+   html:'<div class="elab">'+esc(expName(id))+'<br><span>'+[o.n?fmtHa(o.m2):'',o.n?o.n+' parc.':'',o.pt?o.pt+' punto'+(o.pt===1?'':'s'):''].filter(Boolean).join(' · ')+'</span></div>'})}).addTo(elabs);
  });
  if(layer.getLayers().length&&!draw.fit){map.fitBounds(layer.getBounds(),{maxZoom:17});draw.fit=1}
  labelMode();
 }
 
-function centroid(p){const b=L.geoJSON(p.geom).getBounds().getCenter();return b}
+function centroid(p){if(isPt(p))return L.latLng(p.geom.coordinates[1],p.geom.coordinates[0]);const b=L.geoJSON(p.geom).getBounds().getCenter();return b}
 function openPopup(p){
  const el=document.createElement('div');
  const n=nFotos(p.id);
- el.innerHTML=`<b>SIGPAC:</b> ${fmt(p.ref_sigpac)}<br><b>Expediente:</b> ${esc(expName(p.expediente_id))}<br><b>Tipo:</b> ${esc(p.tipo||'-')}<br><b>Superficie:</b> ${geomHa(p.geom)}<br>${p.fecha?'<b>Día previsto:</b> '+fmtDia(p.fecha)+'<br>':''}<b>Fotos:</b> ${n}<br>${(p.info&&p.info.reestr&&p.info.reestr.pos)?'<b>Inicio control:</b> '+p.info.reestr.pos.lat.toFixed(5)+', '+p.info.reestr.pos.lng.toFixed(5)+'<br>':''}`;
+ el.innerHTML=`<b>${isPt(p)?'Coordenadas':'SIGPAC'}:</b> ${refLabel(p)}<br><b>Expediente:</b> ${esc(expName(p.expediente_id))}<br><b>Tipo:</b> ${esc(p.tipo||'-')}<br>${isPt(p)?'<b>Lat/Lng:</b> '+p.geom.coordinates[1].toFixed(5)+', '+p.geom.coordinates[0].toFixed(5)+'<br>':'<b>Superficie:</b> '+geomHa(p.geom)+'<br>'}${p.fecha?'<b>Día previsto:</b> '+fmtDia(p.fecha)+'<br>':''}<b>Fotos:</b> ${n}<br>${(p.info&&p.info.reestr&&p.info.reestr.pos)?'<b>Inicio control:</b> '+p.info.reestr.pos.lat.toFixed(5)+', '+p.info.reestr.pos.lng.toFixed(5)+'<br>':''}`;
  const add=(t,cls,fn)=>{const b=document.createElement('button');b.className='btn '+cls;b.textContent=t;b.onclick=fn;el.appendChild(b)};
  const c=centroid(p);
  add('Ir','b',()=>window.open(`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}&travelmode=driving`,'_blank'));
@@ -394,26 +406,74 @@ async function finalizar(p){
  map.closePopup();load();
 }
 
+// ====== COORDENADAS UTM (ETRS89, huso 28-31) ⇄ lat/lng ======
+//<<UTM
+const UTM_A=6378137,UTM_F=1/298.257222101,UTM_K0=0.9996;
+const UTM_N=UTM_F/(2-UTM_F),UTM_AA=UTM_A/(1+UTM_N)*(1+UTM_N**2/4+UTM_N**4/64);
+const UTM_AL=[UTM_N/2-2*UTM_N**2/3+5*UTM_N**3/16+41*UTM_N**4/180,13*UTM_N**2/48-3*UTM_N**3/5+557*UTM_N**4/1440,61*UTM_N**3/240-103*UTM_N**4/140,49561*UTM_N**4/161280];
+const UTM_BE=[UTM_N/2-2*UTM_N**2/3+37*UTM_N**3/96-UTM_N**4/360,UTM_N**2/48+UTM_N**3/15-437*UTM_N**4/1440,17*UTM_N**3/480-37*UTM_N**4/840,4397*UTM_N**4/161280];
+const UTM_DE=[2*UTM_N-2*UTM_N**2/3-2*UTM_N**3+116*UTM_N**4/45,7*UTM_N**2/3-8*UTM_N**3/5-227*UTM_N**4/45,56*UTM_N**3/15-136*UTM_N**4/35,4279*UTM_N**4/630];
+function utmToLL(E,N,huso){
+ const xi=N/(UTM_K0*UTM_AA),eta=(E-500000)/(UTM_K0*UTM_AA);
+ let xp=xi,ep=eta;
+ UTM_BE.forEach((b,i)=>{const j=2*(i+1);xp-=b*Math.sin(j*xi)*Math.cosh(j*eta);ep-=b*Math.cos(j*xi)*Math.sinh(j*eta)});
+ const chi=Math.asin(Math.sin(xp)/Math.cosh(ep));
+ let phi=chi;UTM_DE.forEach((d,i)=>{phi+=d*Math.sin(2*(i+1)*chi)});
+ const lam=(huso*6-183)*Math.PI/180+Math.atan2(Math.sinh(ep),Math.cos(xp));
+ return {lat:phi*180/Math.PI,lng:lam*180/Math.PI};
+}
+function llToUTM(lat,lng,huso){
+ const phi=lat*Math.PI/180,dl=(lng-(huso*6-183))*Math.PI/180,s=Math.sin(phi),q=2*Math.sqrt(UTM_N)/(1+UTM_N);
+ const t=Math.sinh(Math.atanh(s)-q*Math.atanh(q*s));
+ const xp=Math.atan2(t,Math.cos(dl)),ep=Math.asinh(Math.sin(dl)/Math.hypot(t,Math.cos(dl)));
+ let xi=xp,eta=ep;
+ UTM_AL.forEach((a,i)=>{const j=2*(i+1);xi+=a*Math.sin(j*xp)*Math.cosh(j*ep);eta+=a*Math.cos(j*xp)*Math.sinh(j*ep)});
+ return {x:500000+UTM_K0*UTM_AA*eta,y:UTM_K0*UTM_AA*xi};
+}
+//UTM>>
+
+const isPt=p=>!!(p.geom&&p.geom.type==='Point');
+const ptInfo=p=>(p.info&&p.info.coord)||null;
+const refLabel=p=>{if(!isPt(p))return fmt(p.ref_sigpac);const c=ptInfo(p);return c?'X '+c.x+' · Y '+c.y+' (huso '+c.huso+')':String(p.ref_sigpac)};
+const PIN=L.divIcon({className:'',html:'<div class="pin"></div>',iconSize:[24,24],iconAnchor:[12,24],popupAnchor:[0,-24]});
 // ====== AÑADIR EXPEDIENTE ======
 let editId=null,removed=[];
-function addRow(ref='',tipo='',pid=null,sup=''){
- const d=document.createElement('div');d.className='row';if(pid)d.dataset.pid=pid;
- d.innerHTML='<input class="ref" placeholder="Ref. SIGPAC (41/091/0/0/12/34/1)"><input class="tipo" list="tiposList" placeholder="Tipo (ej. Olivar)"><input class="sup" inputmode="decimal" placeholder="Sup. (ha)">'+(pid?'<button class="btn r x">✕</button>':'');
+function addRow(ref='',tipo='',pid=null,sup='',pt=false){
+ const d=document.createElement('div');d.className='row';if(pid)d.dataset.pid=pid;if(pt)d.dataset.pt='1';
+ d.innerHTML='<select class="modo"'+(pid?' style="display:none"':'')+'><option value="sigpac">SIGPAC</option><option value="coord">Coordenadas</option></select><input class="ref" placeholder="Ref. SIGPAC (41/091/0/0/12/34/1)"><input class="tipo" list="tiposList" placeholder="Tipo (ej. Olivar)"><input class="sup" inputmode="decimal" placeholder="Sup. (ha)">'+(pid?'<button class="btn r x">✕</button>':'')+'<div class="crow"><input class="cx" inputmode="decimal" placeholder="X (UTM)"><input class="cy" inputmode="decimal" placeholder="Y (UTM)"><select class="huso"><option value="30">Huso 30</option><option value="29">Huso 29</option><option value="31">Huso 31</option><option value="28">Huso 28</option></select><button type="button" class="btn b geo">📍</button></div>';
  d.querySelector('.ref').value=ref;d.querySelector('.tipo').value=tipo;d.querySelector('.sup').value=sup;
+ d.querySelector('.modo').onchange=()=>{setModo(d);updVit()};
+ d.querySelector('.geo').onclick=()=>{
+  if(!navigator.geolocation)return toast('Geolocalización no disponible');
+  toast('Obteniendo posición…');
+  navigator.geolocation.getCurrentPosition(pos=>{
+   const h=+d.querySelector('.huso').value,u=llToUTM(pos.coords.latitude,pos.coords.longitude,h);
+   d.querySelector('.cx').value=Math.round(u.x);d.querySelector('.cy').value=Math.round(u.y);
+   toast('Posición obtenida (±'+Math.round(pos.coords.accuracy)+' m)');
+  },()=>toast('No se pudo obtener la ubicación'),{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+ };
+ // al escribir el tipo Apícola, la fila pasa sola a coordenadas (si no se ha escrito una referencia)
+ d.querySelector('.tipo').addEventListener('input',()=>{if(!pid&&isApiT(d.querySelector('.tipo').value)&&!d.querySelector('.ref').value.trim()&&d.querySelector('.modo').value!=='coord'){d.querySelector('.modo').value='coord';setModo(d)}});
  if(pid){d.querySelector('.ref').disabled=true;d.querySelector('.x').onclick=()=>{removed.push(pid);d.remove()}}
+ setModo(d);
  $('rows').appendChild(d);updVit();
+}
+function setModo(d){
+ const c=d.querySelector('.modo').value==='coord';
+ d.querySelector('.ref').style.display=c?'none':'';
+ d.querySelector('.crow').style.display=c?'flex':'none';
 }
 // vitícola: superficie solicitada por parcela y nº de operación
 function updVit(){
  let any=false;
- document.querySelectorAll('#rows .row').forEach(r=>{const v=isVitT(r.querySelector('.tipo').value);r.querySelector('.sup').style.display=v?'block':'none';if(v)any=true});
+ document.querySelectorAll('#rows .row').forEach(r=>{const v=isVitT(r.querySelector('.tipo').value);r.querySelector('.sup').style.display=(v&&r.querySelector('.modo').value!=='coord'&&!r.dataset.pt)?'block':'none';if(v)any=true});
  $('expOp').style.display=any?'block':'none';
 }
 $('rows').addEventListener('input',updVit);
 $('fab').onclick=()=>{editId=null;removed=[];$('mTitle').textContent='Añadir expediente';$('expName').value='';$('expNif').value='';$('expTit').value='';$('expNum').value='';$('expCod').value='';$('expOp').value='';$('rows').innerHTML='';addRow();$('addModal').style.display='flex'};
 function openEdit(e){
  editId=e.id;removed=[];$('mTitle').textContent='Editar expediente';$('expName').value=e.nombre;$('expNif').value=e.nif||'';$('expTit').value=e.titular||'';$('expNum').value=e.num_exp||'';$('expCod').value=e.cod_expl||'';$('expOp').value=(e.info&&e.info.reestr&&e.info.reestr.num_op)||'';$('rows').innerHTML='';
- PARS.filter(p=>p.expediente_id===e.id).forEach(p=>addRow(fmt(p.ref_sigpac),p.tipo||'',p.id,(p.info&&p.info.reestr&&p.info.reestr.sup>0)?String(p.info.reestr.sup).replace('.',','):''));
+ PARS.filter(p=>p.expediente_id===e.id).forEach(p=>addRow(refLabel(p),p.tipo||'',p.id,(p.info&&p.info.reestr&&p.info.reestr.sup>0)?String(p.info.reestr.sup).replace('.',','):'',isPt(p)));
  addRow();$('addModal').style.display='flex';
 }
 $('addRow').onclick=()=>addRow();
@@ -441,13 +501,25 @@ $('save').onclick=async()=>{
  if(opv!==((prevInfo.reestr&&prevInfo.reestr.num_op)||''))extra.info=Object.assign({},prevInfo,{reestr:Object.assign({},prevInfo.reestr,{num_op:opv})});
  const all=[...document.querySelectorAll('#rows .row')];
  const olds=all.filter(r=>r.dataset.pid).map(r=>({id:r.dataset.pid,tipo:norm(r.querySelector('.tipo').value),sup:r.querySelector('.sup').value.trim()}));
- const news=all.filter(r=>!r.dataset.pid).map(r=>({ref:fmt(r.querySelector('.ref').value),tipo:norm(r.querySelector('.tipo').value),sup:r.querySelector('.sup').value.trim()})).filter(r=>r.ref);
+ const news=[];
+ for(const r of all.filter(r=>!r.dataset.pid)){
+  const tipo=norm(r.querySelector('.tipo').value);
+  if(r.querySelector('.modo').value==='coord'){
+   const xs=r.querySelector('.cx').value.trim(),ys=r.querySelector('.cy').value.trim();
+   if(!xs&&!ys)continue;
+   const x=num(xs),y=num(ys),huso=+r.querySelector('.huso').value;
+   if(!(x>100000&&x<900000&&y>2500000&&y<4950000))return toast('Coordenadas no válidas: X entre 100000 y 900000, Y entre 2500000 y 4950000 (UTM ETRS89)');
+   const ll=utmToLL(x,y,huso);
+   if(!(ll.lat>26&&ll.lat<45&&ll.lng>-19&&ll.lng<6))return toast('Esas coordenadas caen fuera de España: revisa X, Y y el huso');
+   news.push({coord:{x:Math.round(x),y:Math.round(y),huso,lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)},ref:'COORD_'+Math.round(x)+'_'+Math.round(y),tipo,sup:''});
+  }else{const ref=fmt(r.querySelector('.ref').value);if(ref)news.push({ref,tipo,sup:r.querySelector('.sup').value.trim()})}
+ }
  const badSup=[...olds,...news].find(o=>isVitT(o.tipo)&&o.sup!==''&&!(num(o.sup)>0));
  if(badSup)return toast('Superficie no válida: escribe las hectáreas (ej. 7,96)');
  if(!nombre||(!olds.length&&!news.length))return toast('Pon nombre y al menos una parcela');
- $('save').disabled=true;if(news.length)toast('Buscando parcelas en SIGPAC…');
+ $('save').disabled=true;if(news.some(r=>!r.coord))toast('Buscando parcelas en SIGPAC…');
  try{
-  const geoms=await Promise.all(news.map(r=>getGeom(r.ref)));
+  const geoms=await Promise.all(news.map(r=>r.coord?{type:'Point',coordinates:[r.coord.lng,r.coord.lat]}:getGeom(r.ref)));
   let id=editId;
   if(id){
    let r=await sb.from('expedientes').update({nombre,...extra}).eq('id',id);if(r.error)throw r.error;
@@ -466,7 +538,7 @@ $('save').onclick=async()=>{
    const r=await sb.from('expedientes').insert({nombre,...extra}).select().single();if(r.error)throw r.error;id=r.data.id;
   }
   if(news.length){
-   const r=await sb.from('parcelas').insert(news.map((r,i)=>({expediente_id:id,ref_sigpac:r.ref,tipo:r.tipo,geom:geoms[i],estado:'pendiente',...(isVitT(r.tipo)&&num(r.sup)>0?{info:{reestr:{sup:num(r.sup)}}}:{})})));
+   const r=await sb.from('parcelas').insert(news.map((r,i)=>({expediente_id:id,ref_sigpac:r.ref,tipo:r.tipo,geom:geoms[i],estado:'pendiente',...(r.coord?{info:{coord:r.coord}}:(isVitT(r.tipo)&&num(r.sup)>0?{info:{reestr:{sup:num(r.sup)}}}:{}))})));
    if(r.error)throw r.error;
   }
   $('addModal').style.display='none';draw.fit=0;await load();toast(editId?'Expediente actualizado':'Expediente guardado');
@@ -689,7 +761,7 @@ $('vApply').onclick=async()=>{
 // ====== VITÍCOLA: información por parcela y por zona homogénea ======
 const isVitT=t=>/viticola/.test(String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase());
 const isVit=p=>isVitT(p.tipo);
-const vitParcelas=e=>PARS.filter(p=>p.expediente_id===e.id&&isVit(p)).sort((a,b)=>fmt(a.ref_sigpac).localeCompare(fmt(b.ref_sigpac),undefined,{numeric:true}));
+const vitParcelas=e=>PARS.filter(p=>p.expediente_id===e.id&&isVit(p)&&!isPt(p)).sort((a,b)=>fmt(a.ref_sigpac).localeCompare(fmt(b.ref_sigpac),undefined,{numeric:true}));
 const hasVitData=e=>{const r=e.info&&e.info.reestr;return !!(r&&((r.zonas||[]).length||r.obs))||vitParcelas(e).some(p=>p.info&&p.info.reestr&&(p.info.reestr.x>0||p.info.reestr.pos))};
 const LET='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const SN=[['S','Sí'],['N','No']];
@@ -906,7 +978,7 @@ function apiRender(){
  b.append(mk('div','sub','Control de campo · asentamientos'));
  AS.asent.forEach((r,i)=>b.append(apiAsent(r,i)));
  const aa=mk('button','btn g','+ Asentamiento');aa.type='button';
- aa.onclick=()=>{const l=AS.asent[AS.asent.length-1],f=PARS.find(p=>p.expediente_id===apiExp.id),q=f?fmt(f.ref_sigpac).split('/'):null;
+ aa.onclick=()=>{const l=AS.asent[AS.asent.length-1],f=PARS.find(p=>p.expediente_id===apiExp.id&&!isPt(p)),q=f?fmt(f.ref_sigpac).split('/'):null;
   AS.asent.push({prov:l?l.prov:(q&&PROV[+q[0]])||'',mun:l?l.mun:''});apiRender()};b.append(aa);
  b.append(mk('div','sub','Control del libro de explotación'));
  API_LIBRO.forEach((t,i)=>b.append(vFld(t,vSeg([['S','Sí'],['N','No'],['A','No aplica']],AS.libro[i],v=>AS.libro[i]=v))));
@@ -1203,7 +1275,7 @@ function docMarkers(e,key){
  return {D1:'Se ha comprobado y es '+d.tipo};
 }
 function docRows(e){
- return PARS.filter(p=>p.expediente_id===e.id)
+ return PARS.filter(p=>p.expediente_id===e.id&&!isPt(p))
   .sort((a,b)=>fmt(a.ref_sigpac).localeCompare(fmt(b.ref_sigpac),undefined,{numeric:true}))
   .map(p=>{
    const q=fmt(p.ref_sigpac).split('/');
@@ -1698,7 +1770,7 @@ function renderPend(){
    const l=document.createElement('label');l.style.cssText='display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0 3px 4px';
    const c=document.createElement('input');c.type='checkbox';c.style.cssText='width:auto;margin:0';c.checked=PSEL.has(p.id);
    c.onchange=()=>{c.checked?PSEL.add(p.id):PSEL.delete(p.id);$('pSel').textContent=PSEL.size?PSEL.size+' seleccionadas':''};
-   const t=document.createElement('span');t.textContent=fmt(p.ref_sigpac)+' · '+(p.tipo||'-')+' · '+geomHa(p.geom);
+   const t=document.createElement('span');t.textContent=refLabel(p)+' · '+(p.tipo||'-')+(isPt(p)?'':' · '+geomHa(p.geom));
    l.append(c,t);
    if(p.fecha){const tg=document.createElement('span');tg.className='ptag';tg.textContent=fmtDia(p.fecha);l.appendChild(tg)}
    card.appendChild(l);
