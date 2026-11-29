@@ -1168,7 +1168,7 @@ const DOCS={
  olivar:{file:'plantillas/olivar-dificultades.docx',title:'Olivar con dificultades'},
  vinedo:{file:'plantillas/reestructuracion-vinedo.docx',title:'Reestructuración de viñedo'},
  viticola:{file:'plantillas/viticola.xlsx',title:'Vitícola'},
- apicola:{file:'plantillas/apicola.docx',title:'Apícola'}
+ apicola:{file:'plantillas/apicola.xlsx',title:'Apícola'}
 };
 function docsFor(e){
  const ts=PARS.filter(p=>p.expediente_id===e.id).map(p=>String(p.tipo||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase());
@@ -1234,121 +1234,128 @@ async function genDoc(e,key,tech,lugar){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
  a.download=D.title+'_'+String(e.nombre).replace(/[\\/:*?"<>|]+/g,'_').trim()+'.docx';a.click();
 }
-// ====== WORD APÍCOLA (rellena plantillas/apicola.docx en el navegador) ======
-//<<APIDOC
+// ====== EXCEL APÍCOLA (rellena plantillas/apicola.xlsx en el navegador) ======
+//<<APIXLSX
 const API_RESTO=['2.1.5','2.3.1','2.3.2','2.4.1','2.5.1'];
-async function apiDocx(buf,D){
- const zip=await JSZip.loadAsync(buf);
- const doc=new DOMParser().parseFromString(await zip.file('word/document.xml').async('string'),'application/xml');
- const body=doc.documentElement.getElementsByTagNameNS(WNS,'body')[0];
- const kids=()=>Array.from(body.childNodes).filter(n=>n.nodeType===1);
- const tg=(n,t)=>Array.from(n.getElementsByTagNameNS(WNS,t));
- const tx=n=>tg(n,'t').map(x=>x.textContent).join('');
- const rowsOf=t=>tg(t,'tr').filter(r=>r.parentNode===t);
- const cellsOf=r=>Array.from(r.childNodes).filter(c=>c.localName==='tc');
- function runFor(p,text,bold){
-  const runs=tg(p,'r'),pp=tg(p,'pPr')[0],src=runs.length?tg(runs[runs.length-1],'rPr')[0]:(pp?tg(pp,'rPr')[0]:null);
-  const r=doc.createElementNS(WNS,'w:r');
-  if(src){const rp=src.cloneNode(true);if(!bold)['b','bCs','highlight'].forEach(n=>tg(rp,n).forEach(x=>x.parentNode.removeChild(x)));r.appendChild(rp)}
-  const t=doc.createElementNS(WNS,'w:t');t.setAttributeNS(XMLNS,'xml:space','preserve');t.appendChild(doc.createTextNode(text));r.appendChild(t);return r;
- }
- // escribe en una celda (o la añade al final si ya lleva una etiqueta)
- function put(tc,text,append){
-  if(!tc||text===''||text==null)return;
-  const p=tg(tc,'p')[0];if(!p)return;
-  const r=runFor(p,(append?' ':'')+String(text));
-  if(!append)tg(p,'r').forEach(x=>x.parentNode.removeChild(x));
-  p.appendChild(r);
- }
- const stripIds=n=>[n,...Array.from(n.getElementsByTagName('*'))].forEach(x=>['paraId','textId'].forEach(a=>{if(x.removeAttributeNS)x.removeAttributeNS(W14,a)}));
- const sn=v=>v==='S'?'SÍ':v==='N'?'NO':'';
- const tbls=()=>kids().filter(n=>n.localName==='tbl');
- // 1) datos del solicitante
- const th=tbls().find(t=>tx(rowsOf(t)[0]).startsWith('DATOS PERSONALES'));
- const est=String(D.colm.est??'').trim(),tra=String(D.colm.tras??'').trim(),hasC=est!==''||tra!=='';
- const total=hasC?String((parseInt(est,10)||0)+(parseInt(tra,10)||0)):'';
- if(th){
-  const rs=rowsOf(th);
-  put(cellsOf(rs[1])[1],D.titular);put(cellsOf(rs[1])[3],D.nif);put(cellsOf(rs[2])[1],D.codexp);
-  put(cellsOf(rs[3])[0],D.tecnico,true);
-  put(cellsOf(rs[4])[1],total);put(cellsOf(rs[4])[3],est);put(cellsOf(rs[4])[5],tra);
- }
- const tc6=tbls().find(t=>{const r=rowsOf(t);return r.length===1&&tx(r[0]).startsWith('CÓDIGO DE EXPLOTACIÓN')});
- if(tc6){const cs=cellsOf(rowsOf(tc6)[0]);put(cs[1],D.codexp);put(cs[2],total)}
- // 2a) control de campo: asentamientos (11 columnas) con fila TOTAL
- const tA=tbls().find(t=>tx(rowsOf(t)[0]).startsWith('N.ºPROVINCIA'));
- if(tA){
-  const rs=rowsOf(tA),tot=rs[rs.length-1],data=rs.slice(2,rs.length-1),n=D.asent.length;
-  while(data.length<n){const l=data[data.length-1],c=l.cloneNode(true);stripIds(c);tot.parentNode.insertBefore(c,tot);data.push(c)}
-  data.forEach((tr,i)=>{
-   const cs=cellsOf(tr),r=D.asent[i]||{};
-   put(cs[0],String(i+1));
-   [r.prov,r.mun,r.paraje,r.pos?r.pos.lat.toFixed(5)+', '+r.pos.lng.toFixed(5):'',r.ie,r.it,r.ne,r.nt,r.me,r.mt].forEach((v,j)=>put(cs[j+1],v==null?'':String(v).trim()));
-  });
-  // mismo formato de letra que la columna Provincia en el resto de celdas rellenadas
-  const copyFmt=(from,to)=>{const fr=tg(from,'r')[0],src=fr&&tg(fr,'rPr')[0];if(!src)return;tg(to,'r').forEach(r=>{tg(r,'rPr').forEach(x=>x.parentNode===r&&r.removeChild(x));r.insertBefore(src.cloneNode(true),r.firstChild)})};
-  data.forEach(tr=>{const cs=cellsOf(tr);cs.slice(4).forEach(c=>copyFmt(cs[1],c))});
-  const tc=cellsOf(tot);
-  ['ie','it','ne','nt','me','mt'].forEach((k,j)=>{if(D.asent.some(r=>String(r[k]||'').trim()!==''))put(tc[5+j],String(D.asent.reduce((a,r)=>a+(parseInt(r[k],10)||0),0)));copyFmt(cellsOf(data[0])[1],tc[5+j])});
- }
- // 2b) control del libro de explotación
- const tL=tbls().find(t=>tx(rowsOf(t)[0]).startsWith('COMPROBACIÓN'));
- if(tL)rowsOf(tL).slice(1).forEach((tr,i)=>{const k={S:1,N:2,A:3}[D.libro[i]];if(k)put(cellsOf(tr)[k],'X')});
- // 2) acciones marcadas
- const tm=tbls().find(t=>tx(rowsOf(t)[0]).startsWith('2.1.12.1.2'));
- if(tm){const rs=rowsOf(tm),hc=cellsOf(rs[0]),vc=cellsOf(rs[1]);hc.forEach((c,i)=>{if(D.sel.includes(tx(c).trim()))put(vc[i],'X')})}
- // 3) secciones por acción: quitar las no marcadas
- const all=kids(),isTitle=n=>n.localName==='tbl'&&rowsOf(n).length===1&&/^(Acción \d\.\d\.\d|RESTO DE ACCIONES)/.test(tx(n));
- const starts=all.map((n,i)=>isTitle(n)?i:-1).filter(i=>i>=0);
- const secs=starts.map((s,k)=>{
-  const end=k+1<starts.length?starts[k+1]:all.findIndex(n=>n.localName==='sectPr');
-  const m=/^Acción (\d\.\d\.\d)/.exec(tx(all[s]));
-  return {code:m?m[1]:'RESTO',els:all.slice(s,end<0?all.length:end)};
- });
- const keep=c=>c==='RESTO'?API_RESTO.some(x=>D.sel.includes(x)):D.sel.includes(c);
- secs.forEach(s=>{
-  if(keep(s.code))return;
-  s.els.forEach(n=>{if(!tx(n).trim().startsWith('(*)'))n.parentNode.removeChild(n)});
- });
- // 4) tablas de facturas
- function fillTable(tbl,vals){
-  const rs=rowsOf(tbl),data=rs.slice(1),need=Math.max(1,vals.length);
-  while(data.length<need){const l=data[data.length-1],c=l.cloneNode(true);stripIds(c);l.parentNode.insertBefore(c,l.nextSibling);data.push(c)}
-  while(data.length>need){const r=data.pop();r.parentNode.removeChild(r)}
-  data.forEach((tr,i)=>{const cs=cellsOf(tr);(vals[i]||[]).forEach((v,j)=>put(cs[j],v))});
- }
- const rowsOfAcc=code=>(D.acc[code]||[]);
- secs.filter(s=>keep(s.code)).forEach(s=>{
-  const tb=s.els.filter(n=>n.localName==='tbl'&&rowsOf(n).length>1&&tx(rowsOf(n)[0]).includes('NÚMERO')).pop();
-  if(!tb)return;
-  if(s.code==='RESTO'){
-   fillTable(tb,API_RESTO.filter(c=>D.sel.includes(c)).flatMap(c=>rowsOfAcc(c).map(r=>[c,r.num,sn(r.imp),sn(r.fac),sn(r.jus)])));
-   // lista de acciones: solo las marcadas
-   const p=s.els.find(n=>n.localName==='p'&&tx(n).startsWith('2.1.5'));
-   if(p){
-    tg(p,'r').forEach(r=>{const m=/^(\d\.\d\.\d)/.exec(tx(r));if(!m||!D.sel.includes(m[1]))r.parentNode.removeChild(r)});
-    const f=tg(p,'r')[0];if(f)tg(f,'br').forEach(b=>b.parentNode.removeChild(b));
-   }
-  }else{
-   const rec=s.code==='2.1.1'||s.code==='2.1.2';
-   fillTable(tb,rowsOfAcc(s.code).map(r=>[r.num,sn(r.imp),sn(r.fac),sn(r.jus)].concat(rec?[sn(r.rec)]:[])));
+// secciones del modelo (filas originales): título, filas de datos (inicio-fin), fin del bloque y columnas [número, imp., factura, justificante, receta]
+const API_SEC=[
+ {c:'2.1.1',t:37,d:[39,45],e:46,col:['A','C','E','H','K']},
+ {c:'2.1.2',t:47,d:[50,56],e:57,col:['A','C','E','H','K']},
+ {c:'2.1.3',t:58,d:[61,67],e:67,col:['A','D','G','J']},
+ {c:'2.1.4',t:70,d:[73,79],e:80,col:['A','D','G','J']},
+ {c:'2.5.4',t:81,d:[83,83],e:84,col:['A','D','G','J']},
+ {c:'RESTO',t:85,d:[92,98],e:99,col:['C','D','E','F'],acc:'A'},
+ {c:'2.5.5',t:100,d:[102,108],e:109,col:['A','B','C','E']},
+ {c:'2.5.6',t:110,d:[112,118],e:118,col:['A','B','C','E']}
+];
+function apiXlsx(xml,D){
+ const SNS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+ const doc=new DOMParser().parseFromString(xml,'application/xml'),root=doc.documentElement;
+ const sd=root.getElementsByTagNameNS(SNS,'sheetData')[0],mc=root.getElementsByTagNameNS(SNS,'mergeCells')[0],dvs=root.getElementsByTagNameNS(SNS,'dataValidations')[0];
+ const els=n=>Array.from(n.childNodes).filter(x=>x.nodeType===1);
+ const colNum=s=>[...s].reduce((a,c)=>a*26+c.charCodeAt(0)-64,0);
+ const rowEl=r=>els(sd).find(x=>+x.getAttribute('r')===r);
+ const setRowNum=(row,n)=>{row.setAttribute('r',String(n));els(row).forEach(c=>c.setAttribute('r',c.getAttribute('r').replace(/\d+$/,n)))};
+ const shiftRef=(ref,after,n)=>ref.replace(/([A-Z]+)(\d+)/g,(m,c,r)=>+r>after?c+(+r+n):m);
+ // inserta n filas tras "after" clonando la fila "src" (con sus celdas combinadas), desplazando lo de abajo
+ function insertRowsAfter(after,n,src){
+  if(n<=0)return;
+  const srcEl=rowEl(src),tail=els(sd).filter(x=>+x.getAttribute('r')>after);
+  tail.forEach(x=>setRowNum(x,+x.getAttribute('r')+n));
+  const srcMerges=els(mc).filter(m=>{const p=m.getAttribute('ref').split(':');return p.length===2&&+p[0].replace(/\D/g,'')===src&&+p[1].replace(/\D/g,'')===src}).map(m=>m.getAttribute('ref'));
+  els(mc).forEach(m=>{const p=m.getAttribute('ref').split(':');if(+p[0].replace(/\D/g,'')>after)m.setAttribute('ref',shiftRef(m.getAttribute('ref'),after,n))});
+  if(dvs)els(dvs).forEach(v=>v.setAttribute('sqref',v.getAttribute('sqref').split(' ').map(t=>shiftRef(t,after,n)).join(' ')));
+  for(let i=1;i<=n;i++){
+   const cl=srcEl.cloneNode(true);
+   els(cl).forEach(c=>{while(c.firstChild)c.removeChild(c.firstChild);c.removeAttribute('t')});
+   setRowNum(cl,after+i);sd.insertBefore(cl,tail[0]||null);
+   srcMerges.forEach(ref=>{const m=doc.createElementNS(SNS,'mergeCell');m.setAttribute('ref',ref.replace(/\d+/g,after+i));mc.appendChild(m)});
   }
+ }
+ function cellEl(ref){
+  const m=/^([A-Z]+)(\d+)$/.exec(ref),cn=colNum(m[1]),r=+m[2];
+  let row=rowEl(r);
+  if(!row){row=doc.createElementNS(SNS,'row');row.setAttribute('r',String(r));sd.insertBefore(row,els(sd).find(x=>+x.getAttribute('r')>r)||null)}
+  let c=els(row).find(x=>x.getAttribute('r')===ref);
+  if(!c){c=doc.createElementNS(SNS,'c');c.setAttribute('r',ref);row.insertBefore(c,els(row).find(x=>colNum(x.getAttribute('r').replace(/\d+$/,''))>cn)||null)}
+  return c;
+ }
+ function set(ref,val){
+  const c=cellEl(ref);
+  while(c.firstChild)c.removeChild(c.firstChild);c.removeAttribute('t');
+  if(val===''||val==null)return;
+  if(typeof val==='number'){const v=doc.createElementNS(SNS,'v');v.textContent=String(val);c.appendChild(v)}
+  else{
+   c.setAttribute('t','inlineStr');
+   const is=doc.createElementNS(SNS,'is'),t=doc.createElementNS(SNS,'t');
+   t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=String(val);
+   is.appendChild(t);c.appendChild(is);
+  }
+ }
+ const sn=v=>v==='S'?'SÍ':v==='N'?'NO':'';
+ const iv=v=>{const x=parseInt(v,10);return String(v??'').trim()!==''&&Number.isFinite(x)?x:''};
+ // 1) datos del solicitante y colmenas
+ const est=iv(D.colm.est),tra=iv(D.colm.tras),hasC=est!==''||tra!=='';
+ set('C5',D.titular);set('I5',D.nif);set('D6',D.codexp);set('D7',D.tecnico);
+ if(hasC){set('D8',(est||0)+(tra||0));set('H8',est);set('K8',tra)}
+ // 2) control de campo: asentamientos (filas 14-23 + TOTAL)
+ set('D11',D.codexp);if(est>0)set('I11','X');if(tra>0)set('L11','X');
+ const na=Math.max(10,D.asent.length);
+ insertRowsAfter(23,na-10,23);
+ for(let i=0;i<na;i++){
+  const r=14+i,a=D.asent[i]||{};
+  set('A'+r,i+1);set('B'+r,a.prov||'');set('C'+r,a.mun||'');set('D'+r,a.paraje||'');
+  set('E'+r,a.pos?a.pos.lat.toFixed(5)+', '+a.pos.lng.toFixed(5):'');
+  ['ie','it','ne','nt','me','mt'].forEach((k,j)=>set('GHIJKL'[j]+r,iv(a[k])));
+ }
+ const rt=rowEl(24+na-10);
+ els(rt).forEach(c=>{
+  const f=els(c).find(x=>x.localName==='f');if(!f)return;
+  const cl=c.getAttribute('r').replace(/\d+$/,''),k=['ie','it','ne','nt','me','mt']['GHIJKL'.indexOf(cl)];
+  f.textContent='SUM('+cl+'14:'+cl+(13+na)+')';
+  let v=els(c).find(x=>x.localName==='v');if(!v){v=doc.createElementNS(SNS,'v');c.appendChild(v)}
+  v.textContent=String(D.asent.reduce((t,r)=>t+(parseInt(r[k],10)||0),0)); // valor ya calculado (se recalcula al abrir)
  });
- const out=new XMLSerializer().serializeToString(doc).replace(/^<\?xml[^>]*\?>\s*/,'');
- zip.file('word/document.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'+out);
- const clean=new JSZip();
- for(const name of Object.keys(zip.files)){const f=zip.files[name];if(f.dir)continue;clean.file(name,await f.async('uint8array'),{createFolders:false,date:f.date})}
- return clean.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE'});
+ const off0=na-10;
+ // 3) control del libro de explotación
+ D.libro.forEach((v,i)=>{const k={S:'I',N:'J',A:'K'}[v];if(k)set(k+(28+off0+i),'X')});
+ // 4) acciones marcadas
+ ['2.1.1','2.1.2','2.1.3','2.1.4','2.1.5','2.3.1','2.3.2','2.4.1','2.5.1','2.5.4','2.5.5','2.5.6'].forEach((c,i)=>{if(D.sel.includes(c))set('ABCDEFGHIJKL'[i]+(35+off0),'X')});
+ // 5) secciones: rellenar las marcadas (arriba→abajo, llevando el desplazamiento) y ocultar las demás
+ let off=off0;
+ const toHide=[];
+ API_SEC.forEach(s=>{
+  const keep=s.c==='RESTO'?API_RESTO.some(x=>D.sel.includes(x)):D.sel.includes(s.c);
+  const tpl=s.d[1]-s.d[0]+1;
+  if(!keep){for(let r=s.t;r<=s.e;r++)toHide.push(r+off);return}
+  const list=s.c==='RESTO'?API_RESTO.filter(c=>D.sel.includes(c)).flatMap(c=>(D.acc[c]||[]).map(r=>Object.assign({acc:c},r))):(D.acc[s.c]||[]);
+  const extra=Math.max(0,list.length-tpl);
+  insertRowsAfter(s.d[1]+off,extra,s.d[1]+off);
+  list.forEach((r,i)=>{
+   const row=s.d[0]+off+i,v=[r.num,sn(r.imp),sn(r.fac),sn(r.jus),sn(r.rec)];
+   s.col.forEach((cl,j)=>set(cl+row,v[j]));
+   if(s.acc)set(s.acc+row,r.acc);
+  });
+  if(s.c==='RESTO')API_RESTO.forEach((c,i)=>{if(!D.sel.includes(c))toHide.push(86+i+off)});
+  off+=extra;
+ });
+ toHide.forEach(r=>{const row=rowEl(r);if(row)row.setAttribute('hidden','1')});
+ // 6) dimensión y recuento de celdas combinadas
+ root.getElementsByTagNameNS(SNS,'dimension')[0].setAttribute('ref','A1:L'+(118+off));
+ mc.setAttribute('count',String(els(mc).length));
+ return new XMLSerializer().serializeToString(doc);
 }
-//APIDOC>>
+//APIXLSX>>
 async function genApi(e,tech){
  const a=(e.info&&e.info.apicola)||{},sel=a.sel||[];
  if(!sel.length)throw new Error('Marca antes las acciones (botón Acciones apícola)');
  const D={titular:e.titular||'',nif:e.nif||'',codexp:e.cod_expl||'',tecnico:tech,colm:a.colm||{},sel,acc:a.acc||{},asent:a.asent||[],libro:a.libro||[]};
  const r=await fetch(DOCS.apicola.file);if(!r.ok)throw new Error('No encuentro la plantilla '+DOCS.apicola.file);
- const blob=await apiDocx(await r.arrayBuffer(),D);
+ const zip=await JSZip.loadAsync(await r.arrayBuffer());
+ zip.file('xl/worksheets/sheet1.xml',apiXlsx(await zip.file('xl/worksheets/sheet1.xml').async('string'),D));
+ const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',compression:'DEFLATE'});
  const l=document.createElement('a');l.href=URL.createObjectURL(blob);
- l.download=DOCS.apicola.title+'_'+String(e.nombre).replace(/[\\/:*?"<>|]+/g,'_').trim()+'.docx';l.click();
+ l.download=DOCS.apicola.title+'_'+String(e.nombre).replace(/[\\/:*?"<>|]+/g,'_').trim()+'.xlsx';l.click();
 }
 
 // ====== EXCEL VITÍCOLA (rellena el modelo en el navegador) ======
