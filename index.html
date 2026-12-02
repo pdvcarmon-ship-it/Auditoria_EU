@@ -616,6 +616,19 @@ $('save').onclick=async()=>{
   if(news.length){
    const r=await sb.from('parcelas').insert(news.map((r,i)=>({expediente_id:id,ref_sigpac:r.ref,tipo:r.tipo,geom:geoms[i],estado:'pendiente',...(r.coord?{info:{coord:r.coord}}:(isVitT(r.tipo)&&num(r.sup)>0?{info:{reestr:{sup:num(r.sup)}}}:{}))})));
    if(r.error)throw r.error;
+   // apícola: cada coordenada nueva pasa a ser un asentamiento (con su posición)
+   const apiNew=news.filter(r=>r.coord&&isApiT(r.tipo));
+   if(apiNew.length){
+    const ex=EXPS.find(x=>x.id===id),base=Object.assign({},(ex&&ex.info)||{},extra.info||{});
+    const a=Object.assign({sel:[],acc:{},libro:[]},base.apicola||{}),as=(a.asent||[]).slice();
+    apiNew.forEach(r=>{
+     const c=r.coord,l=as[as.length-1];
+     if(as.some(z=>z.pos&&Math.abs(z.pos.lat-c.lat)<1e-6&&Math.abs(z.pos.lng-c.lng)<1e-6))return;
+     as.push({prov:l?l.prov:'',mun:l?l.mun:'',paraje:'',pos:Object.assign({lat:c.lat,lng:c.lng},c.acc?{acc:c.acc}:{})});
+    });
+    const u=await sb.from('expedientes').update({info:Object.assign({},base,{apicola:Object.assign({},a,{asent:as})})}).eq('id',id);
+    if(u.error)throw u.error;
+   }
   }
   $('addModal').style.display='none';draw.fit=0;await load();toast(editId?'Expediente actualizado':'Expediente guardado');
  }catch(e){toast(e.message||'Error')}
