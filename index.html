@@ -258,7 +258,19 @@ async function load(){
   sb.from('parcelas').select('*'),
   sb.from('fotos').select('*').order('created_at')]);
  if(e.error||p.error||f.error)return toast('Error cargando datos');
- EXPS=e.data;PARS=p.data;FOTOS=f.data;buildFilters();draw();renderExps();renderCal();renderPend();
+ EXPS=e.data;PARS=p.data;FOTOS=f.data;migrarCoord();buildFilters();draw();renderExps();renderCal();renderPend();
+}
+// Puntos antiguos guardados solo con X, Y y huso: se convierten a latitud/longitud
+function migrarCoord(){
+ PARS.forEach(p=>{
+  const c=p.info&&p.info.coord;
+  if(!c||c.lat!=null&&c.lng!=null||!(c.x>0&&c.y>0&&c.huso))return;
+  let lat,lng;
+  if(p.geom&&p.geom.type==='Point'){lng=p.geom.coordinates[0];lat=p.geom.coordinates[1]}
+  else{const ll=utmToLL(c.x,c.y,c.huso);lat=ll.lat;lng=ll.lng}
+  c.lat=+(+lat).toFixed(6);c.lng=+(+lng).toFixed(6);
+  sb.from('parcelas').update({info:p.info}).eq('id',p.id).then(()=>{},()=>{});
+ });
 }
 const expName=id=>(EXPS.find(x=>x.id===id)||{}).nombre||'';
 const nFotos=pid=>FOTOS.filter(f=>f.parcela_id===pid).length;
@@ -362,7 +374,7 @@ function centroid(p){if(isPt(p))return L.latLng(p.geom.coordinates[1],p.geom.coo
 function openPopup(p){
  const el=document.createElement('div');
  const n=nFotos(p.id);
- el.innerHTML=`<b>${isPt(p)?'Coordenadas':'SIGPAC'}:</b> ${refLabel(p)}<br><b>Expediente:</b> ${esc(expName(p.expediente_id))}<br><b>Tipo:</b> ${esc(p.tipo||'-')}<br>${isPt(p)?'<b>Lat/Lng:</b> '+p.geom.coordinates[1].toFixed(5)+', '+p.geom.coordinates[0].toFixed(5)+'<br>':'<b>Superficie:</b> '+geomHa(p.geom)+'<br>'}${p.fecha?'<b>Día previsto:</b> '+fmtDia(p.fecha)+'<br>':''}<b>Fotos:</b> ${n}<br>${(p.info&&p.info.reestr&&p.info.reestr.pos)?'<b>Inicio control:</b> '+p.info.reestr.pos.lat.toFixed(5)+', '+p.info.reestr.pos.lng.toFixed(5)+'<br>':''}`;
+ el.innerHTML=`<b>${isPt(p)?'Coordenadas':'SIGPAC'}:</b> ${refLabel(p)}<br><b>Expediente:</b> ${esc(expName(p.expediente_id))}<br><b>Tipo:</b> ${esc(p.tipo||'-')}<br>${isPt(p)?'':'<b>Superficie:</b> '+geomHa(p.geom)+'<br>'}${p.fecha?'<b>Día previsto:</b> '+fmtDia(p.fecha)+'<br>':''}<b>Fotos:</b> ${n}<br>${(p.info&&p.info.reestr&&p.info.reestr.pos)?'<b>Inicio control:</b> '+p.info.reestr.pos.lat.toFixed(5)+', '+p.info.reestr.pos.lng.toFixed(5)+'<br>':''}`;
  const add=(t,cls,fn)=>{const b=document.createElement('button');b.className='btn '+cls;b.textContent=t;b.onclick=fn;el.appendChild(b)};
  const c=centroid(p);
  add('Ir','b',()=>window.open(`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}&travelmode=driving`,'_blank'));
@@ -488,21 +500,32 @@ function llToUTM(lat,lng,huso){
 
 const isPt=p=>!!(p.geom&&p.geom.type==='Point');
 const ptInfo=p=>(p.info&&p.info.coord)||null;
-const refLabel=p=>{if(!isPt(p))return fmt(p.ref_sigpac);const c=ptInfo(p);return c?'X '+c.x+' · Y '+c.y+' (huso '+c.huso+')':String(p.ref_sigpac)};
+// Coordenadas en formato lat, lng (±precisión m)
+const llTxt=(lat,lng,acc)=>(+lat).toFixed(5)+', '+(+lng).toFixed(5)+(acc>0?' (±'+Math.round(acc)+' m)':'');
+function parseLL(t){
+ t=String(t||'').replace(/\(.*?\)/g,' ').replace(/±\s*\d+\s*m?/g,' ').trim();
+ if(!t)return null;
+ const m=t.match(t.includes('.')?/-?\d+(?:\.\d+)?/g:/-?\d+(?:,\d+)?/g);
+ if(!m||m.length!==2)return null;
+ const lat=parseFloat(m[0].replace(',','.')),lng=parseFloat(m[1].replace(',','.'));
+ return(lat>26&&lat<45&&lng>-19&&lng<6)?{lat,lng}:null;
+}
+const refLabel=p=>{if(!isPt(p))return fmt(p.ref_sigpac);const c=ptInfo(p);if(c&&c.lat!=null)return llTxt(c.lat,c.lng,c.acc);return p.geom?llTxt(p.geom.coordinates[1],p.geom.coordinates[0]):String(p.ref_sigpac)};
 const PIN=L.divIcon({className:'',html:'<div class="pin"></div>',iconSize:[24,24],iconAnchor:[12,24],popupAnchor:[0,-24]});
 // ====== AÑADIR EXPEDIENTE ======
 let editId=null,removed=[];
 function addRow(ref='',tipo='',pid=null,sup='',pt=false){
  const d=document.createElement('div');d.className='row';if(pid)d.dataset.pid=pid;if(pt)d.dataset.pt='1';
- d.innerHTML='<select class="modo"'+(pid?' style="display:none"':'')+'><option value="sigpac">SIGPAC</option><option value="coord">Coordenadas</option></select><input class="ref" placeholder="Ref. SIGPAC (41/091/0/0/12/34/1)"><input class="tipo" list="tiposList" placeholder="Tipo (ej. Olivar)"><input class="sup" inputmode="decimal" placeholder="Sup. (ha)">'+(pid?'<button class="btn r x">✕</button>':'')+'<div class="crow"><input class="cx" inputmode="decimal" placeholder="X (UTM)"><input class="cy" inputmode="decimal" placeholder="Y (UTM)"><select class="huso"><option value="30">Huso 30</option><option value="29">Huso 29</option><option value="31">Huso 31</option><option value="28">Huso 28</option></select><button type="button" class="btn b geo">📍</button></div>';
+ d.innerHTML='<select class="modo"'+(pid?' style="display:none"':'')+'><option value="sigpac">SIGPAC</option><option value="coord">Coordenadas</option></select><input class="ref" placeholder="Ref. SIGPAC (41/091/0/0/12/34/1)"><input class="tipo" list="tiposList" placeholder="Tipo (ej. Olivar)"><input class="sup" inputmode="decimal" placeholder="Sup. (ha)">'+(pid?'<button class="btn r x">✕</button>':'')+'<div class="crow"><input class="cx" inputmode="text" autocomplete="off" placeholder="Lat, Lng (ej. 36.73642, -3.68830)"><button type="button" class="btn b geo">📍</button></div>';
  d.querySelector('.ref').value=ref;d.querySelector('.tipo').value=tipo;d.querySelector('.sup').value=sup;
  d.querySelector('.modo').onchange=()=>{setModo(d);updVit()};
+ d.querySelector('.cx').oninput=()=>{delete d.dataset.acc};
  d.querySelector('.geo').onclick=()=>{
   if(!navigator.geolocation)return toast('Geolocalización no disponible');
   toast('Obteniendo posición…');
   navigator.geolocation.getCurrentPosition(pos=>{
-   const h=+d.querySelector('.huso').value,u=llToUTM(pos.coords.latitude,pos.coords.longitude,h);
-   d.querySelector('.cx').value=Math.round(u.x);d.querySelector('.cy').value=Math.round(u.y);
+   d.querySelector('.cx').value=(+pos.coords.latitude).toFixed(5)+', '+(+pos.coords.longitude).toFixed(5)+' (±'+Math.round(pos.coords.accuracy)+' m)';
+   d.dataset.acc=Math.round(pos.coords.accuracy);
    toast('Posición obtenida (±'+Math.round(pos.coords.accuracy)+' m)');
   },()=>toast('No se pudo obtener la ubicación'),{enableHighAccuracy:true,timeout:20000,maximumAge:0});
  };
@@ -559,13 +582,12 @@ $('save').onclick=async()=>{
  for(const r of all.filter(r=>!r.dataset.pid)){
   const tipo=norm(r.querySelector('.tipo').value);
   if(r.querySelector('.modo').value==='coord'){
-   const xs=r.querySelector('.cx').value.trim(),ys=r.querySelector('.cy').value.trim();
-   if(!xs&&!ys)continue;
-   const x=num(xs),y=num(ys),huso=+r.querySelector('.huso').value;
-   if(!(x>100000&&x<900000&&y>2500000&&y<4950000))return toast('Coordenadas no válidas: X entre 100000 y 900000, Y entre 2500000 y 4950000 (UTM ETRS89)');
-   const ll=utmToLL(x,y,huso);
-   if(!(ll.lat>26&&ll.lat<45&&ll.lng>-19&&ll.lng<6))return toast('Esas coordenadas caen fuera de España: revisa X, Y y el huso');
-   news.push({coord:{x:Math.round(x),y:Math.round(y),huso,lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)},ref:'COORD_'+Math.round(x)+'_'+Math.round(y),tipo,sup:''});
+   const txt=r.querySelector('.cx').value.trim();
+   if(!txt)continue;
+   const ll=parseLL(txt);
+   if(!ll)return toast('Coordenadas no válidas: escribe latitud y longitud, ej. 36.73642, -3.68830');
+   const huso=Math.min(31,Math.max(28,Math.floor((ll.lng+180)/6)+1)),u=llToUTM(ll.lat,ll.lng,huso),acc=+r.dataset.acc||0;
+   news.push({coord:Object.assign({x:Math.round(u.x),y:Math.round(u.y),huso,lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)},acc?{acc}:{}),ref:'COORD_'+Math.round(u.x)+'_'+Math.round(u.y),tipo,sup:''});
   }else{const ref=fmt(r.querySelector('.ref').value);if(ref)news.push({ref,tipo,sup:r.querySelector('.sup').value.trim()})}
  }
  const badSup=[...olds,...news].find(o=>isVitT(o.tipo)&&o.sup!==''&&!(num(o.sup)>0));
@@ -786,7 +808,7 @@ function renderVin(){
    $('vN').textContent=VSEL.size?'('+VSEL.size+')':'';
   };
   const t=document.createElement('span'),b=document.createElement('b'),sm=document.createElement('small');
-  b.textContent=fmt(p.ref_sigpac);sm.style.cssText='display:block;color:#555';sm.textContent=vSummary(p.info&&p.info.vinedo);
+  b.textContent=refLabel(p);sm.style.cssText='display:block;color:#555';sm.textContent=vSummary(p.info&&p.info.vinedo);
   t.append(b,sm);l.append(c,t);box.appendChild(l);
  });
  if(!ps.length)box.textContent='Este expediente no tiene parcelas';
@@ -993,9 +1015,15 @@ function apiAsent(r,i){
  x.onclick=()=>{if(!asEmpty(r)&&!confirm('¿Quitar este asentamiento?'))return;AS.asent.splice(i,1);apiRender()};
  const b=mk('b','','Asentamiento '+(i+1));b.style.flex='1';top.append(b,x);c.append(top);
  c.append(vFld('Provincia',vIn(r.prov,v=>r.prov=v,'Provincia','text')),vFld('Municipio',vIn(r.mun,v=>r.mun=v,'Municipio','text')),vFld('Paraje',vIn(r.paraje,v=>r.paraje=v,'Paraje','text')));
- const pr=mk('div','f2'),bt=mk('button','btn b',r.pos?'📍 Actualizar':'📍 Posición');bt.type='button';bt.style.margin='0';bt.style.flex='0 0 auto';bt.onclick=()=>setApiPos(r);
- const tx=mk('small','',r.pos?r.pos.lat.toFixed(5)+', '+r.pos.lng.toFixed(5)+' (±'+r.pos.acc+' m)':'sin posición');tx.style.color='#555';pr.append(bt,tx);
- c.append(vFld('Coordenadas del asentamiento (estando en él)',pr));
+ const pr=mk('div','f2'),bt=mk('button','btn b',r.pos?'📍 Actualizar':'📍 GPS');bt.type='button';bt.style.margin='0';bt.style.flex='0 0 auto';bt.onclick=()=>setApiPos(r);
+ const tx=mk('small','',r.pos?(r.pos.acc>0?'Precisión GPS ±'+r.pos.acc+' m':'Introducida a mano'):'Sin posición: usa el GPS o escríbela');tx.style.color='#555';
+ const ci=vIn(r.pos?(+r.pos.lat).toFixed(5)+', '+(+r.pos.lng).toFixed(5):'',v=>{
+  if(!String(v).trim()){r.pos=null;tx.textContent='Sin posición: usa el GPS o escríbela';return}
+  const ll=parseLL(v);
+  if(!ll){tx.textContent='Formato no válido (ej. 36.73642, -3.68830)';return}
+  r.pos={lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)};tx.textContent='Introducida a mano';
+ },'Lat, Lng (ej. 36.73642, -3.68830)','text');
+ pr.append(ci,bt);c.append(vFld('Coordenadas del asentamiento (se puede escribir o dejar en blanco)',pr),tx);
  [['Identificadas según normativa','ie','it'],['No identificadas según normativa','ne','nt'],['Muertas','me','mt']].forEach(([t,a,b2])=>{
   const w=mk('div','f2');w.append(vFld('Estantes',vIn(r[a],v=>r[a]=v,'0','numeric')),vFld('Trashumantes',vIn(r[b2],v=>r[b2]=v,'0','numeric')));
   c.append(vFld(t,w));
@@ -1753,7 +1781,7 @@ async function zipExp(e,btn){
    const dl=await sb.storage.from(CFG.BUCKET).download(fs[i].path);
    if(dl.error)throw dl.error;
    const blob=dl.data;
-   const out=await caption(blob,`${e.nombre} · SIGPAC ${fmt(ref)}`);
+   const out=await caption(blob,`${e.nombre} · ${par&&isPt(par)?refLabel(par):'SIGPAC '+fmt(ref)}`);
    zip.file(`${base}_${++k}.jpg`,out);
   }catch{}
  }
@@ -1813,7 +1841,7 @@ function renderPend(){
  [...PSEL].forEach(id=>{if(!pend.some(p=>p.id===id))PSEL.delete(id)});
  EXPS.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre,undefined,{numeric:true})).forEach(e=>{
   let ps=pend.filter(p=>p.expediente_id===e.id);
-  if(q)ps=ps.filter(p=>e.nombre.toLowerCase().includes(q)||fmt(p.ref_sigpac).includes(q));
+  if(q)ps=ps.filter(p=>e.nombre.toLowerCase().includes(q)||refLabel(p).includes(q)||fmt(p.ref_sigpac).includes(q));
   if(!ps.length)return;
   const card=document.createElement('div');card.className='exp';card.style.display='block';
   const h=document.createElement('label');h.style.cssText='display:flex;gap:8px;align-items:center;font-weight:700;margin-bottom:4px';
