@@ -135,6 +135,8 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
  <datalist id="tiposList"></datalist>
  <div id="rows"></div>
  <button class="btn g" id="addRow">+ Parcela</button>
+ <div id="asBox"></div>
+ <div id="mvBox"></div>
  <div style="margin-top:12px"><button class="btn" id="save">Guardar</button><button class="btn g" id="cancel">Cancelar</button></div>
 </div></div>
 <div class="modal" id="auth"><div class="card">
@@ -512,7 +514,115 @@ function parseLL(t){
 }
 const refLabel=p=>{if(!isPt(p))return fmt(p.ref_sigpac);const c=ptInfo(p);if(c&&c.lat!=null)return llTxt(c.lat,c.lng,c.acc);return p.geom?llTxt(p.geom.coordinates[1],p.geom.coordinates[0]):String(p.ref_sigpac)};
 const PIN=L.divIcon({className:'',html:'<div class="pin"></div>',iconSize:[24,24],iconAnchor:[12,24],popupAnchor:[0,-24]});
+
+//<<TEMP_MOVER (herramienta temporal: mover fotos de coordenadas apícolas a asentamientos; borrar este bloque y la línea renderMvBox() para bloquearla)
+function renderMvBox(){
+ const box=$('mvBox');box.innerHTML='';
+ const e=editId?EXPS.find(x=>x.id===editId):null;if(!e)return;
+ const pts=PARS.filter(p=>p.expediente_id===e.id&&isPt(p)&&isApiT(p.tipo)&&nFotos(p.id)>0);
+ if(!pts.length)return;
+ const as=asList(e);
+ const h=document.createElement('b');h.textContent='TEMPORAL · Mover fotos de coordenadas a asentamientos';h.style.cssText='display:block;margin-top:12px;color:#b45309';box.appendChild(h);
+ pts.forEach(p=>{
+  const c=ptInfo(p),lat=c&&c.lat!=null?c.lat:p.geom.coordinates[1],lng=c&&c.lng!=null?c.lng:p.geom.coordinates[0];
+  const d=document.createElement('div');d.style.cssText='border:1px solid #f59e0b;border-radius:8px;padding:8px;margin-top:6px;font-size:13px';
+  const t=document.createElement('div');t.textContent=llTxt(lat,lng)+' · '+nFotos(p.id)+' fotos';d.appendChild(t);
+  const sel=document.createElement('select');
+  as.forEach((a,i)=>{const o=document.createElement('option');o.value=i;o.textContent='Asentamiento '+(i+1)+(a.pos?' · '+llTxt(a.pos.lat,a.pos.lng):'');sel.appendChild(o)});
+  const on=document.createElement('option');on.value='new';on.textContent='➕ Nuevo asentamiento con estas coordenadas';sel.appendChild(on);
+  const m=as.findIndex(a=>a.pos&&Math.abs(a.pos.lat-lat)<1e-5&&Math.abs(a.pos.lng-lng)<1e-5);
+  sel.value=m>=0?String(m):'new';
+  const b=document.createElement('button');b.type='button';b.className='btn b';b.textContent='Mover fotos';
+  b.onclick=async()=>{if(!confirm('¿Mover las '+nFotos(p.id)+' fotos de esta coordenada al asentamiento elegido?'))return;b.disabled=true;await moverFotosTemp(p,sel.value);b.disabled=false};
+  d.append(sel,b);box.appendChild(d);
+ });
+}
+async function moverFotosTemp(p,selv){
+ const fs=FOTOS.filter(f=>f.parcela_id===p.id);if(!fs.length)return;
+ const ex=EXPS.find(x=>x.id===p.expediente_id),old=ex.info||null,info=JSON.parse(JSON.stringify(old||{}));
+ const a=Object.assign({sel:[],acc:{},libro:[],colm:{est:'',tras:''}},info.apicola||{});a.asent=a.asent||[];
+ let idx=selv==='new'?-1:+selv;
+ if(idx<0){
+  const c=ptInfo(p),l=a.asent[a.asent.length-1];
+  a.asent.push({prov:l?l.prov:'',mun:l?l.mun:'',paraje:'',pos:Object.assign({lat:c&&c.lat!=null?c.lat:p.geom.coordinates[1],lng:c&&c.lng!=null?c.lng:p.geom.coordinates[0]},c&&c.acc?{acc:c.acc}:{})});
+  idx=a.asent.length-1;
+ }
+ const t=a.asent[idx];if(!t)return toast('Asentamiento no válido');
+ t.fotos=(t.fotos||[]).concat(fs.map(f=>({path:f.path})));
+ info.apicola=a;
+ const u=await sb.from('expedientes').update({info}).eq('id',ex.id);
+ if(u.error)return toast('Error moviendo fotos');
+ const dl=await sb.from('fotos').delete().eq('parcela_id',p.id);
+ if(dl.error){await sb.from('expedientes').update({info:old}).eq('id',ex.id);return toast('Error moviendo fotos')}
+ await load();renderAsBox();toast('Fotos movidas al asentamiento');
+}
+//TEMP_MOVER>>
 // ====== AÑADIR EXPEDIENTE ======
+// ====== FOTOS DE ASENTAMIENTOS (apícola) · solo desde archivo, desde Editar expediente ======
+const asList=e=>((e&&e.info&&e.info.apicola&&e.info.apicola.asent)||[]);
+const nAsFotos=e=>asList(e).reduce((t,a)=>t+((a.fotos||[]).length),0);
+function renderAsBox(){
+ renderMvBox();
+ const box=$('asBox');box.innerHTML='';
+ const e=editId?EXPS.find(x=>x.id===editId):null,as=asList(e);
+ if(!e||!as.length)return;
+ const h=document.createElement('b');h.textContent='Asentamientos · fotos';h.style.cssText='display:block;margin-top:12px';box.appendChild(h);
+ as.forEach((a,i)=>{
+  const d=document.createElement('div');d.style.cssText='border:1px solid #ddd;border-radius:8px;padding:8px;margin-top:6px;font-size:13px';
+  const t=document.createElement('div');
+  t.textContent='Asentamiento '+(i+1)+' · '+(a.pos?llTxt(a.pos.lat,a.pos.lng):'sin posición')+((a.mun||a.paraje)?' · '+[a.mun,a.paraje].filter(Boolean).join(', '):'');
+  d.appendChild(t);
+  const bx=document.createElement('div');
+  const add=document.createElement('button');add.type='button';add.className='btn b';add.textContent='🖼️ Añadir fotos';
+  add.onclick=()=>{
+   const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.multiple=true;
+   inp.onchange=()=>{const fs=[...inp.files].sort((x,y)=>x.lastModified-y.lastModified);if(fs.length)subirFotosAs(e.id,i,fs)};
+   inp.click();
+  };
+  bx.appendChild(add);
+  (a.fotos||[]).forEach((f,j)=>{
+   const v=document.createElement('button');v.type='button';v.className='btn g';v.textContent='📎 '+(j+1);
+   v.onclick=async()=>{const q=await sb.storage.from(CFG.BUCKET).createSignedUrl(f.path,600);if(q.error)return toast('No se puede abrir la foto');window.open(q.data.signedUrl,'_blank')};
+   const x=document.createElement('button');x.type='button';x.className='btn r';x.textContent='✕';
+   x.onclick=()=>borrarFotoAs(e.id,i,j);
+   bx.append(v,x);
+  });
+  d.appendChild(bx);box.appendChild(d);
+ });
+}
+async function guardarAsFotos(eid,mut){
+ const ex=EXPS.find(x=>x.id===eid),info=JSON.parse(JSON.stringify((ex&&ex.info)||{}));
+ if(!info.apicola||!info.apicola.asent)return false;
+ await mut(info.apicola.asent);
+ const r=await sb.from('expedientes').update({info}).eq('id',eid);
+ if(r.error){toast('Error guardando fotos');return false}
+ await load();renderAsBox();return true;
+}
+async function subirFotosAs(eid,i,files){
+ let ok=0;const n=files.length;
+ await guardarAsFotos(eid,async as=>{
+  const a=as[i];if(!a)return;a.fotos=a.fotos||[];
+  for(let k=0;k<n;k++){
+   toast(n>1?`Subiendo foto ${k+1}/${n}…`:'Subiendo foto…');
+   try{
+    const blob=await resize(files[k]);
+    const path=`${uid}/${eid}/asentamientos/${Date.now()}_${k}.jpg`;
+    const up=await sb.storage.from(CFG.BUCKET).upload(path,blob,{contentType:'image/jpeg'});
+    if(up.error)throw up.error;
+    a.fotos.push({path});ok++;
+   }catch{}
+  }
+ });
+ toast(ok===n?(n>1?ok+' fotos guardadas':'Foto guardada'):(ok?`${ok} de ${n} fotos guardadas`:'Error subiendo las fotos (¿sin conexión?)'));
+}
+async function borrarFotoAs(eid,i,j){
+ if(!confirm('¿Eliminar esta foto?'))return;
+ await guardarAsFotos(eid,async as=>{
+  const a=as[i];if(!a||!a.fotos||!a.fotos[j])return;
+  const [f]=a.fotos.splice(j,1);
+  try{await sb.storage.from(CFG.BUCKET).remove([f.path])}catch{}
+ });
+}
 let editId=null,removed=[];
 function addRow(ref='',tipo='',pid=null,sup='',pt=false){
  const d=document.createElement('div');d.className='row';if(pid)d.dataset.pid=pid;if(pt)d.dataset.pt='1';
@@ -547,11 +657,11 @@ function updVit(){
  $('expOp').style.display=any?'block':'none';
 }
 $('rows').addEventListener('input',updVit);
-$('fab').onclick=()=>{editId=null;removed=[];$('mTitle').textContent='Añadir expediente';$('expName').value='';$('expNif').value='';$('expTit').value='';$('expNum').value='';$('expCod').value='';$('expOp').value='';$('rows').innerHTML='';addRow();$('addModal').style.display='flex'};
+$('fab').onclick=()=>{editId=null;removed=[];$('mTitle').textContent='Añadir expediente';$('expName').value='';$('expNif').value='';$('expTit').value='';$('expNum').value='';$('expCod').value='';$('expOp').value='';$('rows').innerHTML='';addRow();renderAsBox();$('addModal').style.display='flex'};
 function openEdit(e){
  editId=e.id;removed=[];$('mTitle').textContent='Editar expediente';$('expName').value=e.nombre;$('expNif').value=e.nif||'';$('expTit').value=e.titular||'';$('expNum').value=e.num_exp||'';$('expCod').value=e.cod_expl||'';$('expOp').value=(e.info&&e.info.reestr&&e.info.reestr.num_op)||'';$('rows').innerHTML='';
  PARS.filter(p=>p.expediente_id===e.id).forEach(p=>addRow(refLabel(p),p.tipo||'',p.id,(p.info&&p.info.reestr&&p.info.reestr.sup>0)?String(p.info.reestr.sup).replace('.',','):'',isPt(p)));
- addRow();$('addModal').style.display='flex';
+ addRow();renderAsBox();$('addModal').style.display='flex';
 }
 $('addRow').onclick=()=>addRow();
 $('cancel').onclick=()=>$('addModal').style.display='none';
@@ -636,7 +746,7 @@ $('save').onclick=async()=>{
 };
 async function delExp(e){
  if(!confirm('¿Eliminar "'+e.nombre+'" con todas sus parcelas y fotos? No se puede deshacer.'))return;
- const paths=FOTOS.filter(f=>f.expediente_id===e.id).map(f=>f.path);
+ const paths=FOTOS.filter(f=>f.expediente_id===e.id).map(f=>f.path).concat(asList(e).flatMap(a=>(a.fotos||[]).map(f=>f.path)));
  if(paths.length)await sb.storage.from(CFG.BUCKET).remove(paths);
  const {error}=await sb.from('expedientes').delete().eq('id',e.id);
  if(error)return toast(error.message);
@@ -1743,7 +1853,7 @@ function renderExps(){
  $('eCount').textContent=list.length+' de '+EXPS.length+' expedientes';
  $('exps').innerHTML='';
  list.forEach(e=>{
-  const n=FOTOS.filter(f=>f.expediente_id===e.id).length;
+  const n=FOTOS.filter(f=>f.expediente_id===e.id).length+nAsFotos(e);
   const np=PARS.filter(p=>p.expediente_id===e.id).length;
   const d=document.createElement('div');d.className='exp';
   const tp=[...new Set(PARS.filter(p=>p.expediente_id===e.id).map(p=>p.tipo).filter(Boolean))].join(', ');
@@ -1794,9 +1904,20 @@ async function zipExp(e,btn){
    const dl=await sb.storage.from(CFG.BUCKET).download(fs[i].path);
    if(dl.error)throw dl.error;
    const blob=dl.data;
-   const out=await caption(blob,`${e.nombre} · ${par&&isPt(par)?refLabel(par):'SIGPAC '+fmt(ref)}`);
+   const out=await caption(blob,par&&isPt(par)?e.nombre:`${e.nombre} · SIGPAC ${fmt(ref)}`);
    zip.file(`${base}_${++k}.jpg`,out);
   }catch{}
+ }
+ for(const a of asList(e)){
+  for(const f of (a.fotos||[])){
+   btn.textContent='asent.';
+   try{
+    const dl=await sb.storage.from(CFG.BUCKET).download(f.path);
+    if(dl.error)throw dl.error;
+    const out=await caption(dl.data,a.pos?`${e.nombre} · ${llTxt(a.pos.lat,a.pos.lng)}`:e.nombre);
+    zip.file(`${base}_${++k}.jpg`,out);
+   }catch{}
+  }
  }
  const z=await zip.generateAsync({type:'blob'});
  const a=document.createElement('a');a.href=URL.createObjectURL(z);a.download=`${base}.zip`;a.click();
