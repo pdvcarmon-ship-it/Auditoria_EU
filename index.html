@@ -136,7 +136,6 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
  <div id="rows"></div>
  <button class="btn g" id="addRow">+ Parcela</button>
  <div id="asBox"></div>
- <div id="mvBox"></div>
  <div style="margin-top:12px"><button class="btn" id="save">Guardar</button><button class="btn g" id="cancel">Cancelar</button></div>
 </div></div>
 <div class="modal" id="auth"><div class="card">
@@ -352,7 +351,7 @@ function draw(){
   if(isPt(p)){
    const ll=L.latLng(p.geom.coordinates[1],p.geom.coordinates[0]);
    const m=L.marker(ll,{icon:PIN});
-   m.bindTooltip(esc(expName(p.expediente_id)),{permanent:true,direction:'right',offset:[10,-12],className:'plab'});
+   const an=asNumOf(p);m.bindTooltip(esc(expName(p.expediente_id))+(an?'<br><span>Asentamiento número '+an+'</span>':''),{permanent:true,direction:'right',offset:[10,-12],className:'plab'});
    m.on('click',()=>openPopup(p)).addTo(layer);
    const o=grp.get(p.expediente_id)||{b:L.latLngBounds([]),m2:0,n:0,pt:0};
    o.b.extend(ll);o.pt=(o.pt||0)+1;grp.set(p.expediente_id,o);return;
@@ -502,6 +501,28 @@ function llToUTM(lat,lng,huso){
 
 const isPt=p=>!!(p.geom&&p.geom.type==='Point');
 const ptInfo=p=>(p.info&&p.info.coord)||null;
+// ---- vínculo asentamiento ⇄ punto del mapa (apícola) ----
+const near=(a,b,c,d)=>Math.abs(a-c)<1e-5&&Math.abs(b-d)<1e-5;
+const newAsId=()=>'a'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+function mkCoord(lat,lng,acc,asId){
+ const huso=Math.min(31,Math.max(28,Math.floor((lng+180)/6)+1)),u=llToUTM(lat,lng,huso);
+ return Object.assign({x:Math.round(u.x),y:Math.round(u.y),huso,lat:+(+lat).toFixed(6),lng:+(+lng).toFixed(6)},acc>0?{acc:Math.round(acc)}:{},asId?{as:asId}:{});
+}
+// punto apícola vinculado a un asentamiento (por id; si no, por posición entre los puntos aún sin vincular)
+function asPointOf(e,a,used){
+ const pts=PARS.filter(p=>p.expediente_id===e.id&&isPt(p)&&isApiT(p.tipo)&&!(used&&used.has(p.id)));
+ let q=a.id?pts.find(x=>ptInfo(x)&&ptInfo(x).as===a.id):null;
+ if(!q&&a.pos)q=pts.find(x=>!(ptInfo(x)&&ptInfo(x).as)&&near(x.geom.coordinates[1],x.geom.coordinates[0],+a.pos.lat,+a.pos.lng));
+ return q||null;
+}
+// nº de asentamiento (1, 2, …) al que pertenece un punto apícola; 0 si no tiene
+function asNumOf(p){
+ if(!isPt(p)||!isApiT(p.tipo))return 0;
+ const as=asList(EXPS.find(x=>x.id===p.expediente_id)),c=ptInfo(p);
+ let i=c&&c.as?as.findIndex(a=>a.id===c.as):-1;
+ if(i<0)i=as.findIndex(a=>a.pos&&near(p.geom.coordinates[1],p.geom.coordinates[0],+a.pos.lat,+a.pos.lng));
+ return i+1;
+}
 // Coordenadas en formato lat, lng (±precisión m)
 const llTxt=(lat,lng,acc)=>(+lat).toFixed(5)+', '+(+lng).toFixed(5)+(acc>0?' (±'+Math.round(acc)+' m)':'');
 function parseLL(t){
@@ -515,54 +536,11 @@ function parseLL(t){
 const refLabel=p=>{if(!isPt(p))return fmt(p.ref_sigpac);const c=ptInfo(p);if(c&&c.lat!=null)return llTxt(c.lat,c.lng,c.acc);return p.geom?llTxt(p.geom.coordinates[1],p.geom.coordinates[0]):String(p.ref_sigpac)};
 const PIN=L.divIcon({className:'',html:'<div class="pin"></div>',iconSize:[24,24],iconAnchor:[12,24],popupAnchor:[0,-24]});
 
-//<<TEMP_MOVER (herramienta temporal: mover fotos de coordenadas apícolas a asentamientos; borrar este bloque y la línea renderMvBox() para bloquearla)
-function renderMvBox(){
- const box=$('mvBox');box.innerHTML='';
- const e=editId?EXPS.find(x=>x.id===editId):null;if(!e)return;
- const pts=PARS.filter(p=>p.expediente_id===e.id&&isPt(p)&&isApiT(p.tipo)&&nFotos(p.id)>0);
- if(!pts.length)return;
- const as=asList(e);
- const h=document.createElement('b');h.textContent='TEMPORAL · Mover fotos de coordenadas a asentamientos';h.style.cssText='display:block;margin-top:12px;color:#b45309';box.appendChild(h);
- pts.forEach(p=>{
-  const c=ptInfo(p),lat=c&&c.lat!=null?c.lat:p.geom.coordinates[1],lng=c&&c.lng!=null?c.lng:p.geom.coordinates[0];
-  const d=document.createElement('div');d.style.cssText='border:1px solid #f59e0b;border-radius:8px;padding:8px;margin-top:6px;font-size:13px';
-  const t=document.createElement('div');t.textContent=llTxt(lat,lng)+' · '+nFotos(p.id)+' fotos';d.appendChild(t);
-  const sel=document.createElement('select');
-  as.forEach((a,i)=>{const o=document.createElement('option');o.value=i;o.textContent='Asentamiento '+(i+1)+(a.pos?' · '+llTxt(a.pos.lat,a.pos.lng):'');sel.appendChild(o)});
-  const on=document.createElement('option');on.value='new';on.textContent='➕ Nuevo asentamiento con estas coordenadas';sel.appendChild(on);
-  const m=as.findIndex(a=>a.pos&&Math.abs(a.pos.lat-lat)<1e-5&&Math.abs(a.pos.lng-lng)<1e-5);
-  sel.value=m>=0?String(m):'new';
-  const b=document.createElement('button');b.type='button';b.className='btn b';b.textContent='Mover fotos';
-  b.onclick=async()=>{if(!confirm('¿Mover las '+nFotos(p.id)+' fotos de esta coordenada al asentamiento elegido?'))return;b.disabled=true;await moverFotosTemp(p,sel.value);b.disabled=false};
-  d.append(sel,b);box.appendChild(d);
- });
-}
-async function moverFotosTemp(p,selv){
- const fs=FOTOS.filter(f=>f.parcela_id===p.id);if(!fs.length)return;
- const ex=EXPS.find(x=>x.id===p.expediente_id),old=ex.info||null,info=JSON.parse(JSON.stringify(old||{}));
- const a=Object.assign({sel:[],acc:{},libro:[],colm:{est:'',tras:''}},info.apicola||{});a.asent=a.asent||[];
- let idx=selv==='new'?-1:+selv;
- if(idx<0){
-  const c=ptInfo(p),l=a.asent[a.asent.length-1];
-  a.asent.push({prov:l?l.prov:'',mun:l?l.mun:'',paraje:'',pos:Object.assign({lat:c&&c.lat!=null?c.lat:p.geom.coordinates[1],lng:c&&c.lng!=null?c.lng:p.geom.coordinates[0]},c&&c.acc?{acc:c.acc}:{})});
-  idx=a.asent.length-1;
- }
- const t=a.asent[idx];if(!t)return toast('Asentamiento no válido');
- t.fotos=(t.fotos||[]).concat(fs.map(f=>({path:f.path})));
- info.apicola=a;
- const u=await sb.from('expedientes').update({info}).eq('id',ex.id);
- if(u.error)return toast('Error moviendo fotos');
- const dl=await sb.from('fotos').delete().eq('parcela_id',p.id);
- if(dl.error){await sb.from('expedientes').update({info:old}).eq('id',ex.id);return toast('Error moviendo fotos')}
- await load();renderAsBox();toast('Fotos movidas al asentamiento');
-}
-//TEMP_MOVER>>
 // ====== AÑADIR EXPEDIENTE ======
 // ====== FOTOS DE ASENTAMIENTOS (apícola) · solo desde archivo, desde Editar expediente ======
 const asList=e=>((e&&e.info&&e.info.apicola&&e.info.apicola.asent)||[]);
 const nAsFotos=e=>asList(e).reduce((t,a)=>t+((a.fotos||[]).length),0);
 function renderAsBox(){
- renderMvBox();
  const box=$('asBox');box.innerHTML='';
  const e=editId?EXPS.find(x=>x.id===editId):null,as=asList(e);
  if(!e||!as.length)return;
@@ -642,6 +620,7 @@ function addRow(ref='',tipo='',pid=null,sup='',pt=false){
  // al escribir el tipo Apícola, la fila pasa sola a coordenadas (si no se ha escrito una referencia)
  d.querySelector('.tipo').addEventListener('input',()=>{if(!pid&&isApiT(d.querySelector('.tipo').value)&&!d.querySelector('.ref').value.trim()&&d.querySelector('.modo').value!=='coord'){d.querySelector('.modo').value='coord';setModo(d)}});
  if(pid){d.querySelector('.ref').disabled=true;d.querySelector('.x').onclick=()=>{removed.push(pid);d.remove()}}
+ if(pid&&pt&&isApiT(tipo)){d.querySelector('.modo').value='coord';d.querySelector('.cx').value=ref;d.dataset.cx0=ref}
  setModo(d);
  $('rows').appendChild(d);updVit();
 }
@@ -687,7 +666,9 @@ $('save').onclick=async()=>{
  const opv=$('expOp').style.display==='none'?'':$('expOp').value.trim(),prevInfo=(ex0&&ex0.info)||{};
  if(opv!==((prevInfo.reestr&&prevInfo.reestr.num_op)||''))extra.info=Object.assign({},prevInfo,{reestr:Object.assign({},prevInfo.reestr,{num_op:opv})});
  const all=[...document.querySelectorAll('#rows .row')];
- const olds=all.filter(r=>r.dataset.pid).map(r=>({id:r.dataset.pid,tipo:norm(r.querySelector('.tipo').value),sup:r.querySelector('.sup').value.trim()}));
+ const olds=all.filter(r=>r.dataset.pid).map(r=>({id:r.dataset.pid,tipo:norm(r.querySelector('.tipo').value),sup:r.querySelector('.sup').value.trim(),
+  cx:(r.dataset.cx0!=null&&r.querySelector('.cx').value.trim()!==r.dataset.cx0)?r.querySelector('.cx').value.trim():null,acc:+r.dataset.acc||0}));
+ for(const o of olds)if(o.cx!==null){o.ll=parseLL(o.cx);if(!o.ll)return toast('Coordenadas no válidas: escribe latitud y longitud, ej. 36.73642, -3.68830')}
  const news=[];
  for(const r of all.filter(r=>!r.dataset.pid)){
   const tipo=norm(r.querySelector('.tipo').value);
@@ -707,10 +688,23 @@ $('save').onclick=async()=>{
  try{
   const geoms=await Promise.all(news.map(r=>r.coord?{type:'Point',coordinates:[r.coord.lng,r.coord.lat]}:getGeom(r.ref)));
   let id=editId;
+  const curInfo=JSON.parse(JSON.stringify(Object.assign({},prevInfo,extra.info||{})));let dirty=false;
   if(id){
    let r=await sb.from('expedientes').update({nombre,...extra}).eq('id',id);if(r.error)throw r.error;
    {const rs=await Promise.all(olds.map(o=>{
      const p=PARS.find(x=>x.id===o.id),upd={tipo:o.tipo};
+     // punto apícola editado a mano: se mueve el punto y, si tiene asentamiento, también sus coordenadas (nada se borra ni se duplica)
+     if(o.cx!==null&&p&&isPt(p)){
+      const c=ptInfo(p)||{},ap=(curInfo.apicola&&curInfo.apicola.asent)||[];
+      let a=c.as?ap.find(z=>z.id===c.as):null;
+      if(!a)a=ap.find(z=>z.pos&&near(p.geom.coordinates[1],p.geom.coordinates[0],+z.pos.lat,+z.pos.lng));
+      if(a&&!a.id)a.id=newAsId();
+      const nc=mkCoord(o.ll.lat,o.ll.lng,o.acc,a?a.id:c.as);
+      upd.geom={type:'Point',coordinates:[nc.lng,nc.lat]};
+      upd.info=Object.assign({},p.info||{},{coord:Object.assign({},c,nc)});if(!o.acc)delete upd.info.coord.acc;
+      const ref='COORD_'+nc.x+'_'+nc.y;if(!PARS.some(x=>x.expediente_id===p.expediente_id&&x.id!==p.id&&x.ref_sigpac===ref))upd.ref_sigpac=ref;
+      if(a){a.pos=Object.assign({lat:nc.lat,lng:nc.lng},o.acc>0?{acc:nc.acc}:{});dirty=true}
+     }
      if(isVitT(o.tipo)){const pr=(p&&p.info&&p.info.reestr)||{},sv=o.sup===''?null:num(o.sup);
       if((pr.sup??null)!==sv)upd.info=Object.assign({},(p&&p.info)||{},{reestr:Object.assign({},pr,{sup:sv})})}
      return sb.from('parcelas').update(upd).eq('id',o.id)}));
@@ -724,22 +718,19 @@ $('save').onclick=async()=>{
    const r=await sb.from('expedientes').insert({nombre,...extra}).select().single();if(r.error)throw r.error;id=r.data.id;
   }
   if(news.length){
+   // apícola: cada coordenada nueva pasa a ser un asentamiento (o se vincula al que ya está en esa posición)
+   for(const r of news.filter(r=>r.coord&&isApiT(r.tipo))){
+    const ap=curInfo.apicola=Object.assign({sel:[],acc:{},libro:[]},curInfo.apicola||{});ap.asent=ap.asent||[];
+    const c=r.coord,l=ap.asent[ap.asent.length-1];
+    let a=ap.asent.find(z=>z.pos&&near(+z.pos.lat,+z.pos.lng,c.lat,c.lng));
+    if(!a){a={id:newAsId(),prov:l?l.prov:'',mun:l?l.mun:'',paraje:'',pos:Object.assign({lat:c.lat,lng:c.lng},c.acc?{acc:c.acc}:{})};ap.asent.push(a)}
+    if(!a.id)a.id=newAsId();
+    c.as=a.id;dirty=true;
+   }
    const r=await sb.from('parcelas').insert(news.map((r,i)=>({expediente_id:id,ref_sigpac:r.ref,tipo:r.tipo,geom:geoms[i],estado:'pendiente',...(r.coord?{info:{coord:r.coord}}:(isVitT(r.tipo)&&num(r.sup)>0?{info:{reestr:{sup:num(r.sup)}}}:{}))})));
    if(r.error)throw r.error;
-   // apícola: cada coordenada nueva pasa a ser un asentamiento (con su posición)
-   const apiNew=news.filter(r=>r.coord&&isApiT(r.tipo));
-   if(apiNew.length){
-    const ex=EXPS.find(x=>x.id===id),base=Object.assign({},(ex&&ex.info)||{},extra.info||{});
-    const a=Object.assign({sel:[],acc:{},libro:[]},base.apicola||{}),as=(a.asent||[]).slice();
-    apiNew.forEach(r=>{
-     const c=r.coord,l=as[as.length-1];
-     if(as.some(z=>z.pos&&Math.abs(z.pos.lat-c.lat)<1e-6&&Math.abs(z.pos.lng-c.lng)<1e-6))return;
-     as.push({prov:l?l.prov:'',mun:l?l.mun:'',paraje:'',pos:Object.assign({lat:c.lat,lng:c.lng},c.acc?{acc:c.acc}:{})});
-    });
-    const u=await sb.from('expedientes').update({info:Object.assign({},base,{apicola:Object.assign({},a,{asent:as})})}).eq('id',id);
-    if(u.error)throw u.error;
-   }
   }
+  if(dirty){const u=await sb.from('expedientes').update({info:curInfo}).eq('id',id);if(u.error)throw u.error}
   $('addModal').style.display='none';draw.fit=0;await load();toast(editId?'Expediente actualizado':'Expediente guardado');
  }catch(e){toast(e.message||'Error')}
  $('save').disabled=false;
@@ -1153,7 +1144,7 @@ function apiAsent(r,i){
  });
  return c;
 }
-let apiExp=null,AS=null,apiPhoto=null;
+let apiExp=null,AS=null,apiPhoto=null,apiLink={};
 function apiRow(code,hasRec,r,list,idx){
  const c=mk('div','pc'),top=mk('div','f2');
  const x=mk('button','btn r','✕');x.type='button';x.style.margin='0';x.style.flex='0 0 auto';
@@ -1184,7 +1175,7 @@ function apiRender(){
  AS.asent.forEach((r,i)=>b.append(apiAsent(r,i)));
  const aa=mk('button','btn g','+ Asentamiento');aa.type='button';
  aa.onclick=()=>{const l=AS.asent[AS.asent.length-1],f=PARS.find(p=>p.expediente_id===apiExp.id&&!isPt(p)),q=f?fmt(f.ref_sigpac).split('/'):null;
-  AS.asent.push({prov:l?l.prov:(q&&PROV[+q[0]])||'',mun:l?l.mun:''});apiRender()};b.append(aa);
+  AS.asent.push({id:newAsId(),prov:l?l.prov:(q&&PROV[+q[0]])||'',mun:l?l.mun:''});apiRender()};b.append(aa);
  b.append(mk('div','sub','Control del libro de explotación'));
  API_LIBRO.forEach((t,i)=>b.append(vFld(t,vSeg([['S','Sí'],['N','No'],['A','No aplica']],AS.libro[i],v=>AS.libro[i]=v))));
  b.append(mk('div','sub','Control de acciones · marca las que se van a hacer'));
@@ -1214,6 +1205,8 @@ function openApi(e){
  apiExp=e;const a=(e.info&&e.info.apicola)||{};
  AS={sel:(a.sel||[]).slice(),acc:JSON.parse(JSON.stringify(a.acc||{})),open:{},colm:Object.assign({est:'',tras:''},a.colm||{}),asent:JSON.parse(JSON.stringify(a.asent||[])),libro:[0,1,2,3].map(i=>(a.libro||[])[i]||'')};
  AS.sel.forEach(c=>{if(!(AS.acc[c]||[]).length)AS.acc[c]=[{}]});
+ // vínculo con los puntos del mapa (los asentamientos antiguos se vinculan por posición)
+ apiLink={};{const used=new Set();AS.asent.forEach((r,i)=>{const o=(a.asent||[])[i]||{},q=asPointOf(e,{id:o.id,pos:o.pos},used);if(!r.id)r.id=newAsId();if(q){used.add(q.id);apiLink[r.id]=q.id}})}
  $('apiTitle').textContent='Control de acciones · '+e.nombre;
  apiRender();$('apiModal').style.display='flex';
 }
@@ -1249,6 +1242,35 @@ $('apiSave').onclick=async()=>{
  const q=await sb.from('expedientes').update({info}).eq('id',apiExp.id);
  b.disabled=false;
  if(q.error)return toast(q.error.message);
+ // cada asentamiento con posición tiene su punto en el mapa: si cambia la posición se mueve el punto (sin duplicar ni borrar nada)
+ try{
+  const pts=PARS.filter(p=>p.expediente_id===apiExp.id&&isPt(p)),tipo=(pts.find(p=>isApiT(p.tipo))||{}).tipo||'Apícola',nuevos=[],ups=[],usados=new Set();
+  info.apicola.asent.forEach(a=>{
+   if(!a.pos)return;
+   const lat=+a.pos.lat,lng=+a.pos.lng,acc=a.pos.acc>0?a.pos.acc:0;
+   let q=pts.find(x=>x.id===apiLink[a.id])||pts.find(x=>ptInfo(x)&&ptInfo(x).as===a.id);
+   if(!q)q=pts.find(x=>isApiT(x.tipo)&&!usados.has(x.id)&&!(ptInfo(x)&&ptInfo(x).as)&&near(x.geom.coordinates[1],x.geom.coordinates[0],lat,lng));
+   if(q){
+    usados.add(q.id);
+    const c=ptInfo(q)||{},mismo=c.as===a.id&&c.lat!=null&&Math.abs(c.lat-lat)<5e-7&&Math.abs(c.lng-lng)<5e-7&&(+c.acc||0)===acc;
+    if(!mismo){
+     const nc=mkCoord(lat,lng,acc,a.id),upd={geom:{type:'Point',coordinates:[nc.lng,nc.lat]},info:Object.assign({},q.info||{},{coord:Object.assign({},c,nc,acc>0?{}:{acc:undefined})})};
+     if(!acc)delete upd.info.coord.acc;
+     const ref='COORD_'+nc.x+'_'+nc.y;if(!PARS.some(x=>x.expediente_id===q.expediente_id&&x.id!==q.id&&x.ref_sigpac===ref))upd.ref_sigpac=ref;
+     ups.push([q.id,upd]);
+    }
+    return;
+   }
+   const nc=mkCoord(lat,lng,acc,a.id),ref='COORD_'+nc.x+'_'+nc.y;
+   if(pts.some(x=>x.ref_sigpac===ref)||nuevos.some(n=>n.ref===ref))return;
+   nuevos.push({ref,coord:nc});
+  });
+  for(const [id,upd] of ups){const r=await sb.from('parcelas').update(upd).eq('id',id);if(r.error)throw r.error}
+  if(nuevos.length){
+   const r=await sb.from('parcelas').insert(nuevos.map(n=>({expediente_id:apiExp.id,ref_sigpac:n.ref,tipo,geom:{type:'Point',coordinates:[n.coord.lng,n.coord.lat]},estado:'pendiente',info:{coord:n.coord}})));
+   if(r.error)throw r.error;
+  }
+ }catch(er){toast('Información guardada, pero no se pudo actualizar algún punto del mapa')}
  $('apiModal').style.display='none';await load();toast('Información guardada');
 };
 
@@ -1894,6 +1916,11 @@ async function caption(blob,text){
  x.fillText(text,12,bm.height+h/2,cv.width-24);
  return new Promise(r=>cv.toBlob(r,'image/jpeg',.9));
 }
+// pie de foto de un punto del mapa: si es un asentamiento, expediente + nº de asentamiento + coordenadas; si no, solo el expediente
+function capPunto(e,par){
+ const n=asNumOf(par);
+ return n?`${e.nombre} · Asentamiento ${n} · ${llTxt(par.geom.coordinates[1],par.geom.coordinates[0])}`:e.nombre;
+}
 async function zipExp(e,btn){
  const txt=btn.textContent;btn.disabled=true;
  const zip=new JSZip();const fs=FOTOS.filter(f=>f.expediente_id===e.id);const base=safe(e.nombre)||'expediente';let k=0;
@@ -1904,17 +1931,17 @@ async function zipExp(e,btn){
    const dl=await sb.storage.from(CFG.BUCKET).download(fs[i].path);
    if(dl.error)throw dl.error;
    const blob=dl.data;
-   const out=await caption(blob,par&&isPt(par)?e.nombre:`${e.nombre} · SIGPAC ${fmt(ref)}`);
+   const out=await caption(blob,par&&isPt(par)?capPunto(e,par):`${e.nombre} · SIGPAC ${fmt(ref)}`);
    zip.file(`${base}_${++k}.jpg`,out);
   }catch{}
  }
- for(const a of asList(e)){
+ for(const [ai,a] of asList(e).entries()){
   for(const f of (a.fotos||[])){
    btn.textContent='asent.';
    try{
     const dl=await sb.storage.from(CFG.BUCKET).download(f.path);
     if(dl.error)throw dl.error;
-    const out=await caption(dl.data,a.pos?`${e.nombre} · ${llTxt(a.pos.lat,a.pos.lng)}`:e.nombre);
+    const out=await caption(dl.data,`${e.nombre} · Asentamiento ${ai+1}`+(a.pos?` · ${llTxt(a.pos.lat,a.pos.lng)}`:''));
     zip.file(`${base}_${++k}.jpg`,out);
    }catch{}
   }
