@@ -113,12 +113,13 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
    <input id="pQ" placeholder="Buscar expediente o referencia…">
    <div id="pList"></div>
   </div>
-  <div id="arch" style="display:none;padding:16px;overflow:auto;height:100%"><h2>Archivados</h2><small id="aCount" style="color:#555;display:block;margin-bottom:10px"></small><div id="archList"></div></div>
+  <div id="arch" style="display:none;padding:16px;overflow:auto;height:100%"><h2>Archivados</h2><select id="aTipo" style="margin:0 0 8px"></select><small id="aCount" style="color:#555;display:block;margin-bottom:10px"></small><div id="archList"></div></div>
   <div id="downloads"><h2>Expedientes <button class="btn g" id="logout" style="float:right">Salir</button></h2>
    <div style="margin-bottom:12px"><button class="btn b" id="imp">Importar Excel</button> <small style="color:#555">Columnas: nombre · referencia SIGPAC · tipo · NIF · titular · expediente · código de explotación</small></div>
    <input type="file" id="xl" accept=".xlsx,.xls,.csv" hidden>
    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
     <input id="eQ" placeholder="Buscar expediente…" style="flex:2 1 160px;margin:0">
+    <select id="eEstado" style="flex:1 1 130px;margin:0"><option value="">Todos los estados</option><option value="pendiente">Pendiente</option><option value="en_curso">En curso</option><option value="finalizado">Finalizado</option></select>
     <select id="eTipo" style="flex:1 1 130px;margin:0"></select>
    </div>
    <small id="eCount" style="color:#555;display:block;margin-bottom:10px"></small><div id="exps"></div></div>
@@ -1923,14 +1924,15 @@ $('tGo').onclick=async()=>{
 
 // ====== DESCARGAS ======
 $('eQ').oninput=()=>renderExps();
+$('eEstado').onchange=()=>renderExps();
 $('eTipo').onchange=()=>renderExps();
 function renderExps(){
  const tipos=[...new Set(PARS.map(p=>p.tipo).filter(Boolean))].sort();
  const sel=$('eTipo'),cur=sel.value;
  sel.innerHTML='<option value="">Todas las tipologías</option>'+tipos.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
  sel.value=tipos.includes(cur)?cur:'';
- const q=$('eQ').value.trim().toLowerCase(),ft=sel.value;
- const list=EXPS.filter(e=>(!q||e.nombre.toLowerCase().includes(q))&&(!ft||PARS.some(p=>p.expediente_id===e.id&&p.tipo===ft)));
+ const q=$('eQ').value.trim().toLowerCase(),fe=$('eEstado').value,ft=sel.value;
+ const list=EXPS.filter(e=>(!q||e.nombre.toLowerCase().includes(q))&&(!fe||expEstado(e.id)===fe)&&(!ft||PARS.some(p=>p.expediente_id===e.id&&p.tipo===ft)));
  $('eCount').textContent=list.length+' de '+EXPS.length+' expedientes';
  $('exps').innerHTML='';
  list.forEach(e=>{
@@ -1984,17 +1986,22 @@ async function desarchivar(e){
  if(r.error)return toast(r.error.message);
  draw.fit=0;await load();toast('Expediente desarchivado');
 }
+$('aTipo').onchange=()=>renderArch();
 function renderArch(){
  const box=$('archList');if(!box)return;box.innerHTML='';
- $('aCount').textContent=ARCH.length+' archivados';
- ARCH.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre,undefined,{numeric:true})).forEach(e=>{
+ const tipos=[...new Set(ARCHPARS.map(p=>p.tipo).filter(Boolean))].sort(),sel=$('aTipo'),cur=sel.value;
+ sel.innerHTML='<option value="">Todas las tipologías</option>'+tipos.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
+ sel.value=tipos.includes(cur)?cur:'';
+ const ft=sel.value,lista=ARCH.filter(e=>!ft||ARCHPARS.some(p=>p.expediente_id===e.id&&p.tipo===ft));
+ $('aCount').textContent=lista.length+' de '+ARCH.length+' archivados';
+ lista.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre,undefined,{numeric:true})).forEach(e=>{
   const d=document.createElement('div');d.className='exp';
   d.innerHTML=`<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${COLOR.finalizado};margin-right:6px"></span><small style="color:#555">Finalizado</small><br><b>${esc(e.nombre)}</b></div>`;
   d.querySelector('b').after(eyeBtn(e));
   const b=document.createElement('button');b.className='btn g';b.textContent='Desarchivar';b.onclick=()=>desarchivar(e);d.appendChild(b);
   box.appendChild(d);
  });
- if(!ARCH.length)box.textContent='No hay expedientes archivados';
+ if(!lista.length)box.textContent='No hay expedientes archivados';
 }
 async function caption(blob,text){
  const bm=await createImageBitmap(blob);const h=Math.max(40,bm.height*.06);
