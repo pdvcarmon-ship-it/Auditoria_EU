@@ -11,7 +11,7 @@ main{flex:1;position:relative;min-height:0}
 #map{position:absolute;inset:0}
 #downloads{display:none;padding:16px;overflow:auto;height:100%}
 nav{display:flex;border-top:1px solid #ddd;background:#fff;padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;padding:14px;border:0;background:none;font-size:15px}
+nav button{flex:1;padding:14px 4px;border:0;background:none;font-size:15px}
 nav button.on{color:#16a34a;font-weight:700;border-top:3px solid #16a34a}
 #fab{position:absolute;right:16px;bottom:16px;z-index:1000;width:56px;height:56px;border-radius:50%;border:0;background:#16a34a;color:#fff;font-size:32px;box-shadow:0 2px 8px #0005}
 .modal{position:fixed;inset:0;background:#0007;z-index:2000;display:none;align-items:center;justify-content:center;padding:12px}
@@ -67,7 +67,7 @@ input,select{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-r
 textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radius:8px;font-size:15px;font-family:inherit}
 .row .sup{flex:1;display:none}
 .row{flex-wrap:wrap;align-items:flex-start}.row .modo{flex:0 0 auto;width:auto;padding:10px 4px}
-.row .crow{flex:1 0 100%;display:none;gap:6px}.row .crow input{flex:1;min-width:0}.row .crow .huso{flex:0 0 78px;width:78px}.row .crow .geo{margin:4px 0!important;flex:0 0 auto}
+.row .crow{flex:1 0 100%;display:none;gap:6px}.row .crow input{flex:1;min-width:0}.row .crow .huso{flex:0 0 78px;width:78px}.row .crow .geo,.row .crow .pickb{margin:4px 0!important;flex:0 0 auto}
 .pin{width:22px;height:22px;background:#facc15;border:2px solid #854d0e;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.5)}
 .pin:after{content:'';position:absolute;width:8px;height:8px;background:#854d0e;border-radius:50%;top:5px;left:5px}
 .vfoot{position:sticky;bottom:-16px;background:#fff;padding:10px 0 4px;margin-top:10px;border-top:1px solid #eee}
@@ -85,6 +85,7 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
   <button id="fab" title="Añadir expediente">+</button>
   <button id="geo" title="Mi ubicación">&#128205;</button>
   <button id="filtBtn">Filtros</button>
+  <div id="soloBar" style="display:none;position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:1000;background:#fff;border-radius:20px;padding:6px 8px 6px 14px;box-shadow:0 2px 8px #0005;align-items:center;gap:8px;font-size:14px;max-width:calc(100% - 24px)"><span id="soloTxt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></span><button class="btn g" id="soloX" style="margin:0;padding:6px 10px">Ver todos</button></div>
   <div id="filt">
    <label>Expedientes <b id="fExpN"></b></label>
    <input id="fExpQ" placeholder="Buscar expediente…">
@@ -112,6 +113,7 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
    <input id="pQ" placeholder="Buscar expediente o referencia…">
    <div id="pList"></div>
   </div>
+  <div id="arch" style="display:none;padding:16px;overflow:auto;height:100%"><h2>Archivados</h2><small id="aCount" style="color:#555;display:block;margin-bottom:10px"></small><div id="archList"></div></div>
   <div id="downloads"><h2>Expedientes <button class="btn g" id="logout" style="float:right">Salir</button></h2>
    <div style="margin-bottom:12px"><button class="btn b" id="imp">Importar Excel</button> <small style="color:#555">Columnas: nombre · referencia SIGPAC · tipo · NIF · titular · expediente · código de explotación</small></div>
    <input type="file" id="xl" accept=".xlsx,.xls,.csv" hidden>
@@ -122,7 +124,7 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
    </div>
    <small id="eCount" style="color:#555;display:block;margin-bottom:10px"></small><div id="exps"></div></div>
  </main>
- <nav><button id="t1" class="on">Mapa</button><button id="t3">Pendientes</button><button id="t2">Expedientes</button></nav>
+ <nav><button id="t1" class="on">Mapa</button><button id="t3">Pendientes</button><button id="t2">Expedientes</button><button id="t4">Archivados</button></nav>
 </div>
 
 <div class="modal" id="addModal"><div class="card">
@@ -137,6 +139,11 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
  <button class="btn g" id="addRow">+ Parcela</button>
  <div id="asBox"></div>
  <div style="margin-top:12px"><button class="btn" id="save">Guardar</button><button class="btn g" id="cancel">Cancelar</button></div>
+</div></div>
+<div class="modal" id="pickModal" style="z-index:3000"><div class="card" style="padding:10px;max-width:640px;width:100%">
+ <div id="pickMap" style="height:60vh;border-radius:8px"></div>
+ <div id="pickTxt" style="margin:8px 0;font-size:14px"></div>
+ <button class="btn" id="pickOk">Usar esta ubicación</button><button class="btn g" id="pickCancel">Cancelar</button>
 </div></div>
 <div class="modal" id="auth"><div class="card">
  <h2>Expedientes</h2>
@@ -251,7 +258,7 @@ const toast=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTi
 const map=L.map('map').setView([37.4,-5.98],8);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri'}).addTo(map);
 const layer=L.featureGroup().addTo(map);
-let EXPS=[],PARS=[],FOTOS=[],currentPar=null;
+let EXPS=[],PARS=[],FOTOS=[],ARCH=[],ARCHPARS=[],currentPar=null;
 
 async function load(){
  const [e,p,f]=await Promise.all([
@@ -259,7 +266,10 @@ async function load(){
   sb.from('parcelas').select('*'),
   sb.from('fotos').select('*').order('created_at')]);
  if(e.error||p.error||f.error)return toast('Error cargando datos');
- EXPS=e.data;PARS=p.data;FOTOS=f.data;migrarCoord();buildFilters();draw();renderExps();renderCal();renderPend();
+ const esArch=x=>!!(x.info&&x.info.archivado);
+ ARCH=e.data.filter(esArch);EXPS=e.data.filter(x=>!esArch(x));
+ const okIds=new Set(EXPS.map(x=>x.id));PARS=p.data.filter(x=>okIds.has(x.expediente_id));ARCHPARS=p.data.filter(x=>!okIds.has(x.expediente_id));FOTOS=f.data;
+ migrarCoord();buildFilters();draw();renderExps();renderCal();renderPend();renderArch();updSolo();
 }
 // Puntos antiguos guardados solo con X, Y y huso: se convierten a latitud/longitud
 function migrarCoord(){
@@ -273,7 +283,18 @@ function migrarCoord(){
   sb.from('parcelas').update({info:p.info}).eq('id',p.id).then(()=>{},()=>{});
  });
 }
-const expName=id=>(EXPS.find(x=>x.id===id)||{}).nombre||'';
+const expById=id=>EXPS.find(x=>x.id===id)||ARCH.find(x=>x.id===id);
+const expName=id=>(expById(id)||{}).nombre||'';
+let soloExp=null;
+function verSolo(id){soloExp=id;tab(1);draw.fit=0;draw()}
+function eyeBtn(e){const b=document.createElement('button');b.type='button';b.textContent='👁';b.title='Ver solo este expediente en el mapa';b.style.cssText='border:0;background:#e5e7eb;border-radius:8px;padding:3px 8px;margin-left:8px;font-size:15px;vertical-align:middle';b.onclick=()=>verSolo(e.id);return b}
+function updSolo(){
+ const e=soloExp?expById(soloExp):null;if(soloExp&&!e)soloExp=null;
+ const on=!!soloExp&&$('map').style.display!=='none';
+ $('soloBar').style.display=on?'flex':'none';
+ if(e)$('soloTxt').textContent='👁 Solo: '+e.nombre+(e.info&&e.info.archivado?' (archivado)':'');
+}
+$('soloX').onclick=()=>{soloExp=null;draw.fit=0;draw();updSolo()};
 const nFotos=pid=>FOTOS.filter(f=>f.parcela_id===pid).length;
 
 const F={exps:new Set(),tipo:'',estado:'',dias:new Set()};
@@ -346,8 +367,8 @@ const elabs=L.layerGroup().addTo(map);
 function draw(){
  layer.clearLayers();elabs.clearLayers();
  const grp=new Map();
- PARS.forEach(p=>{
-  if(!p.geom||!pasa(p))return;
+ (soloExp?PARS.concat(ARCHPARS).filter(p=>p.expediente_id===soloExp):PARS).forEach(p=>{
+  if(!p.geom||(!soloExp&&!pasa(p)))return;
   if(isPt(p)){
    const ll=L.latLng(p.geom.coordinates[1],p.geom.coordinates[0]);
    const m=L.marker(ll,{icon:PIN});
@@ -382,8 +403,9 @@ function openPopup(p){
  add('Añadir foto','',()=>openCam(p));
  if(isVit(p))add(((p.info&&p.info.reestr&&p.info.reestr.pos)?'Actualizar':'Posición')+' inicio control','g',()=>setPos(p));
  if(n>0&&p.estado!=='finalizado')add('Finalizado','r',()=>finalizar(p));
- add('Editar expediente','g',()=>{map.closePopup();openEdit(EXPS.find(x=>x.id===p.expediente_id))});
- const ex=EXPS.find(x=>x.id===p.expediente_id);if(ex&&kindsExp(ex).length)add('Información','g',()=>{map.closePopup();const kp=kindsOf(p.tipo);if(kp.includes('viticola'))openVit(ex,p.id);else if(kp.includes('apicola'))openApi(ex);else if(kindsExp(ex).some(x=>!SPECIAL.includes(x)))openInfo(ex);else openVin(ex,p.id)});
+ const ex=EXPS.find(x=>x.id===p.expediente_id);
+ if(ex)add('Editar expediente','g',()=>{map.closePopup();openEdit(ex)});
+ if(ex&&kindsExp(ex).length)add('Información','g',()=>{map.closePopup();const kp=kindsOf(p.tipo);if(kp.includes('viticola'))openVit(ex,p.id);else if(kp.includes('apicola'))openApi(ex);else if(kindsExp(ex).some(x=>!SPECIAL.includes(x)))openInfo(ex);else openVin(ex,p.id)});
  L.popup().setLatLng(c).setContent(el).openOn(map);
 }
 
@@ -518,7 +540,7 @@ function asPointOf(e,a,used){
 // nº de asentamiento (1, 2, …) al que pertenece un punto apícola; 0 si no tiene
 function asNumOf(p){
  if(!isPt(p)||!isApiT(p.tipo))return 0;
- const as=asList(EXPS.find(x=>x.id===p.expediente_id)),c=ptInfo(p);
+ const as=asList(expById(p.expediente_id)),c=ptInfo(p);
  let i=c&&c.as?as.findIndex(a=>a.id===c.as):-1;
  if(i<0)i=as.findIndex(a=>a.pos&&near(p.geom.coordinates[1],p.geom.coordinates[0],+a.pos.lat,+a.pos.lng));
  return i+1;
@@ -602,12 +624,34 @@ async function borrarFotoAs(eid,i,j){
  });
 }
 let editId=null,removed=[];
+// ====== ELEGIR UBICACIÓN EN EL MAPA ======
+let pickM=null,pickMk=null,pickCb=null,pickLL=null;
+function setPick(ll){
+ pickLL=ll;if(pickMk){pickM.removeLayer(pickMk);pickMk=null}
+ if(ll){pickMk=L.marker(ll,{icon:PIN,draggable:true}).addTo(pickM);pickMk.on('dragend',()=>setPick(pickMk.getLatLng()))}
+ $('pickTxt').textContent=ll?llTxt(ll.lat,ll.lng):'Toca el mapa para colocar el punto';
+}
+function pickMap(start,cb){
+ pickCb=cb;$('pickModal').style.display='flex';
+ if(!pickM){
+  pickM=L.map('pickMap');
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri'}).addTo(pickM);
+  pickM.on('click',e=>setPick(e.latlng));
+ }
+ const ll=start?L.latLng(start.lat,start.lng):null;
+ setTimeout(()=>{pickM.invalidateSize();pickM.setView(ll||map.getCenter(),ll?17:Math.max(map.getZoom(),12));setPick(ll)},50);
+}
+$('pickOk').onclick=()=>{if(!pickLL)return toast('Toca el mapa para elegir el punto');const cb=pickCb;$('pickModal').style.display='none';if(cb)cb(pickLL)};
+$('pickCancel').onclick=()=>{$('pickModal').style.display='none'};
 function addRow(ref='',tipo='',pid=null,sup='',pt=false){
  const d=document.createElement('div');d.className='row';if(pid)d.dataset.pid=pid;if(pt)d.dataset.pt='1';
- d.innerHTML='<select class="modo"'+(pid?' style="display:none"':'')+'><option value="sigpac">SIGPAC</option><option value="coord">Coordenadas</option></select><input class="ref" placeholder="Ref. SIGPAC (41/091/0/0/12/34/1)"><input class="tipo" list="tiposList" placeholder="Tipo (ej. Olivar)"><input class="sup" inputmode="decimal" placeholder="Sup. (ha)">'+(pid?'<button class="btn r x">✕</button>':'')+'<div class="crow"><input class="cx" inputmode="text" autocomplete="off" placeholder="Lat, Lng (ej. 36.73642, -3.68830)"><button type="button" class="btn b geo">📍</button></div>';
+ d.innerHTML='<select class="modo"'+(pid?' style="display:none"':'')+'><option value="sigpac">SIGPAC</option><option value="coord">Coordenadas</option></select><input class="ref" placeholder="Ref. SIGPAC (41/091/0/0/12/34/1)"><input class="tipo" list="tiposList" placeholder="Tipo (ej. Olivar)"><input class="sup" inputmode="decimal" placeholder="Sup. (ha)">'+(pid?'<button class="btn r x">✕</button>':'')+'<div class="crow"><input class="cx" inputmode="text" autocomplete="off" placeholder="Lat, Lng (ej. 36.73642, -3.68830)"><button type="button" class="btn b geo">📍</button><button type="button" class="btn b pickb" title="Elegir en el mapa">🗺️</button></div>';
  d.querySelector('.ref').value=ref;d.querySelector('.tipo').value=tipo;d.querySelector('.sup').value=sup;
  d.querySelector('.modo').onchange=()=>{setModo(d);updVit()};
  d.querySelector('.cx').oninput=()=>{delete d.dataset.acc};
+ d.querySelector('.pickb').onclick=()=>pickMap(parseLL(d.querySelector('.cx').value),ll=>{
+  d.querySelector('.cx').value=ll.lat.toFixed(5)+', '+ll.lng.toFixed(5);delete d.dataset.acc;
+ });
  d.querySelector('.geo').onclick=()=>{
   if(!navigator.geolocation)return toast('Geolocalización no disponible');
   toast('Obteniendo posición…');
@@ -1880,11 +1924,13 @@ function renderExps(){
   const d=document.createElement('div');d.className='exp';
   const tp=[...new Set(PARS.filter(p=>p.expediente_id===e.id).map(p=>p.tipo).filter(Boolean))].join(', ');
   d.innerHTML=`<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${COLOR[expEstado(e.id)]};margin-right:6px"></span><b>${esc(e.nombre)}</b><br><small>${np} parcelas · ${n} fotos${tp?' · '+esc(tp):''}</small></div>`;
+  d.querySelector('b').after(eyeBtn(e));
   const bx=document.createElement('div');
   const add=(t,cls,fn,dis)=>{const b=document.createElement('button');b.className='btn '+cls;b.textContent=t;b.disabled=!!dis;b.onclick=()=>fn(b);bx.appendChild(b)};
   add('Descargar ZIP','',b=>zipExp(e,b),!n);
   add('Editar','g',()=>openEdit(e));
   add('Eliminar','r',()=>delExp(e));
+  add('Archivar','g',()=>archivar(e),expEstado(e.id)!=='finalizado');
   d.appendChild(bx);
   if(kindsExp(e).length){
    const sub=document.createElement('div');sub.style.cssText='flex-basis:100%;border-top:1px solid #eee;padding-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px';
@@ -1907,6 +1953,33 @@ function renderExps(){
   }
   $('exps').appendChild(d);
  });
+}
+// ====== ARCHIVADOS ======
+async function archivar(e){
+ if(expEstado(e.id)!=='finalizado')return toast('Solo se pueden archivar expedientes finalizados');
+ if(!confirm('¿Archivar "'+e.nombre+'"? Pasará a la pestaña Archivados.'))return;
+ const r=await sb.from('expedientes').update({info:Object.assign({},e.info||{},{archivado:true,archivado_fecha:todayStr()})}).eq('id',e.id);
+ if(r.error)return toast(r.error.message);
+ await load();toast('Expediente archivado');
+}
+async function desarchivar(e){
+ if(!confirm('¿Sacar "'+e.nombre+'" de archivados?'))return;
+ const info=Object.assign({},e.info||{});delete info.archivado;delete info.archivado_fecha;
+ const r=await sb.from('expedientes').update({info}).eq('id',e.id);
+ if(r.error)return toast(r.error.message);
+ draw.fit=0;await load();toast('Expediente desarchivado');
+}
+function renderArch(){
+ const box=$('archList');if(!box)return;box.innerHTML='';
+ $('aCount').textContent=ARCH.length+' archivados';
+ ARCH.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre,undefined,{numeric:true})).forEach(e=>{
+  const d=document.createElement('div');d.className='exp';
+  d.innerHTML=`<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${COLOR.finalizado};margin-right:6px"></span><small style="color:#555">Finalizado</small><br><b>${esc(e.nombre)}</b></div>`;
+  d.querySelector('b').after(eyeBtn(e));
+  const b=document.createElement('button');b.className='btn g';b.textContent='Desarchivar';b.onclick=()=>desarchivar(e);d.appendChild(b);
+  box.appendChild(d);
+ });
+ if(!ARCH.length)box.textContent='No hay expedientes archivados';
 }
 async function caption(blob,text){
  const bm=await createImageBitmap(blob);const h=Math.max(40,bm.height*.06);
@@ -2039,17 +2112,20 @@ $('cPrev').onclick=()=>{calM--;if(calM<0){calM=11;calY--}renderCal()};
 $('cNext').onclick=()=>{calM++;if(calM>11){calM=0;calY++}renderCal()};
 
 function tab(n){
- [1,2,3].forEach(i=>$('t'+i).classList.toggle('on',i===n));
+ [1,2,3,4].forEach(i=>$('t'+i).classList.toggle('on',i===n));
  const m=n===1;
  $('map').style.display=m?'block':'none';
  ['fab','geo','filtBtn'].forEach(id=>$(id).style.display=m?'block':'none');
  if(!m)$('filt').style.display='none';
  $('downloads').style.display=n===2?'block':'none';
  $('pend').style.display=n===3?'block':'none';
+ $('arch').style.display=n===4?'block':'none';
  if(m)map.invalidateSize();
+ updSolo();
  if(n===3){renderCal();renderPend()}
+ if(n===4)renderArch();
 }
-$('t1').onclick=()=>tab(1);$('t2').onclick=()=>tab(2);$('t3').onclick=()=>tab(3);
+$('t1').onclick=()=>tab(1);$('t2').onclick=()=>tab(2);$('t3').onclick=()=>tab(3);$('t4').onclick=()=>tab(4);
 // ====== CUENTAS ======
 let uid=null;
 const showAuth=v=>$('auth').style.display=v?'flex':'none';
