@@ -119,7 +119,6 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
    <input type="file" id="xl" accept=".xlsx,.xls,.csv" hidden>
    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
     <input id="eQ" placeholder="Buscar expediente…" style="flex:2 1 160px;margin:0">
-    <select id="eEstado" style="flex:1 1 130px;margin:0"><option value="">Todos los estados</option><option value="pendiente">Pendiente</option><option value="en_curso">En curso</option><option value="finalizado">Finalizado</option></select>
     <select id="eTipo" style="flex:1 1 130px;margin:0"></select>
    </div>
    <small id="eCount" style="color:#555;display:block;margin-bottom:10px"></small><div id="exps"></div></div>
@@ -1924,15 +1923,14 @@ $('tGo').onclick=async()=>{
 
 // ====== DESCARGAS ======
 $('eQ').oninput=()=>renderExps();
-$('eEstado').onchange=()=>renderExps();
 $('eTipo').onchange=()=>renderExps();
 function renderExps(){
  const tipos=[...new Set(PARS.map(p=>p.tipo).filter(Boolean))].sort();
  const sel=$('eTipo'),cur=sel.value;
  sel.innerHTML='<option value="">Todas las tipologías</option>'+tipos.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
  sel.value=tipos.includes(cur)?cur:'';
- const q=$('eQ').value.trim().toLowerCase(),fe=$('eEstado').value,ft=sel.value;
- const list=EXPS.filter(e=>(!q||e.nombre.toLowerCase().includes(q))&&(!fe||expEstado(e.id)===fe)&&(!ft||PARS.some(p=>p.expediente_id===e.id&&p.tipo===ft)));
+ const q=$('eQ').value.trim().toLowerCase(),ft=sel.value;
+ const list=EXPS.filter(e=>(!q||e.nombre.toLowerCase().includes(q))&&(!ft||PARS.some(p=>p.expediente_id===e.id&&p.tipo===ft)));
  $('eCount').textContent=list.length+' de '+EXPS.length+' expedientes';
  $('exps').innerHTML='';
  list.forEach(e=>{
