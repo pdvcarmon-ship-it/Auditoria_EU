@@ -631,15 +631,23 @@ function setPick(ll){
  if(ll){pickMk=L.marker(ll,{icon:PIN,draggable:true}).addTo(pickM);pickMk.on('dragend',()=>setPick(pickMk.getLatLng()))}
  $('pickTxt').textContent=ll?llTxt(ll.lat,ll.lng):'Toca el mapa para colocar el punto';
 }
-function pickMap(start,cb){
+let pickOth=null;
+function pickMap(start,cb,others=[]){
  pickCb=cb;$('pickModal').style.display='flex';
  if(!pickM){
   pickM=L.map('pickMap');
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri'}).addTo(pickM);
   pickM.on('click',e=>setPick(e.latlng));
+  pickOth=L.layerGroup().addTo(pickM);
  }
+ pickOth.clearLayers();
+ others.forEach(o=>L.marker([o.lat,o.lng],{icon:PIN,opacity:.65,interactive:false,keyboard:false}).bindTooltip(esc(o.label||''),{permanent:!!o.label,direction:'right',offset:[10,-12],className:'plab'}).addTo(pickOth));
  const ll=start?L.latLng(start.lat,start.lng):null;
- setTimeout(()=>{pickM.invalidateSize();pickM.setView(ll||map.getCenter(),ll?17:Math.max(map.getZoom(),12));setPick(ll)},50);
+ setTimeout(()=>{pickM.invalidateSize();
+  if(ll)pickM.setView(ll,17);
+  else if(others.length)pickM.fitBounds(L.latLngBounds(others.map(o=>[o.lat,o.lng])),{maxZoom:17,padding:[40,40]});
+  else pickM.setView(map.getCenter(),Math.max(map.getZoom(),12));
+  setPick(ll)},50);
 }
 $('pickOk').onclick=()=>{if(!pickLL)return toast('Toca el mapa para elegir el punto');const cb=pickCb;$('pickModal').style.display='none';if(cb)cb(pickLL)};
 $('pickCancel').onclick=()=>{$('pickModal').style.display='none'};
@@ -649,9 +657,18 @@ function addRow(ref='',tipo='',pid=null,sup='',pt=false){
  d.querySelector('.ref').value=ref;d.querySelector('.tipo').value=tipo;d.querySelector('.sup').value=sup;
  d.querySelector('.modo').onchange=()=>{setModo(d);updVit()};
  d.querySelector('.cx').oninput=()=>{delete d.dataset.acc};
- d.querySelector('.pickb').onclick=()=>pickMap(parseLL(d.querySelector('.cx').value),ll=>{
-  d.querySelector('.cx').value=ll.lat.toFixed(5)+', '+ll.lng.toFixed(5);delete d.dataset.acc;
- });
+ d.querySelector('.pickb').onclick=()=>{
+  // resto de puntos del expediente: los ya guardados y los que se están escribiendo en este formulario
+  const oth=[];
+  if(editId)PARS.filter(x=>x.expediente_id===editId&&isPt(x)&&x.id!==d.dataset.pid).forEach(x=>{const n=asNumOf(x);oth.push({lat:x.geom.coordinates[1],lng:x.geom.coordinates[0],label:n?'Asentamiento '+n:''})});
+  document.querySelectorAll('#rows .row').forEach(r=>{
+   if(r===d||r.dataset.pid||r.querySelector('.modo').value!=='coord')return;
+   const q=parseLL(r.querySelector('.cx').value);if(q)oth.push({lat:q.lat,lng:q.lng,label:''});
+  });
+  pickMap(parseLL(d.querySelector('.cx').value),ll=>{
+   d.querySelector('.cx').value=ll.lat.toFixed(5)+', '+ll.lng.toFixed(5);delete d.dataset.acc;
+  },oth);
+ };
  d.querySelector('.geo').onclick=()=>{
   if(!navigator.geolocation)return toast('Geolocalización no disponible');
   toast('Obteniendo posición…');
