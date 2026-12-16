@@ -69,7 +69,7 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
 .row{flex-wrap:wrap;align-items:flex-start}.row .modo{flex:0 0 auto;width:auto;padding:10px 4px}
 .row .crow{flex:1 0 100%;display:none;gap:6px}.row .crow input{flex:1;min-width:0}.row .crow .huso{flex:0 0 78px;width:78px}.row .crow .geo,.row .crow .pickb{margin:4px 0!important;flex:0 0 auto}
 .pin{width:22px;height:22px;background:#facc15;border:2px solid #854d0e;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.5)}
-.pin:after{content:'';position:absolute;width:8px;height:8px;background:#854d0e;border-radius:50%;top:5px;left:5px}
+.pin:after{content:'';position:absolute;width:8px;height:8px;background:var(--d,#854d0e);border-radius:50%;top:5px;left:5px}
 .vfoot{position:sticky;bottom:-16px;background:#fff;padding:10px 0 4px;margin-top:10px;border-top:1px solid #eee}
 #cam{position:fixed;inset:0;background:#000;z-index:3500;display:none;flex-direction:column}
 #camV{flex:1;min-height:0;width:100%;object-fit:contain;background:#000}
@@ -306,7 +306,7 @@ function expEstado(id){
  return 'en_curso';
 }
 function pasa(p){
- return(!F.exps.size||F.exps.has(p.expediente_id))&&(!F.tipo||p.tipo===F.tipo)&&(!F.estado||expEstado(p.expediente_id)===F.estado)&&(!F.dias.size||F.dias.has(p.fecha||'_none'));
+ return(!F.exps.size||F.exps.has(p.expediente_id))&&(!F.tipo||p.tipo===F.tipo)&&(!F.estado||(p.estado||'pendiente')===F.estado)&&(!F.dias.size||F.dias.has(p.fecha||'_none'));
 }
 function updBtn(){$('filtBtn').textContent=(F.exps.size||F.tipo||F.estado||F.dias.size)?'Filtros ●':'Filtros'}
 function refresh(){draw.fit=0;draw();updBtn();$('fExpN').textContent=F.exps.size?'('+F.exps.size+')':'';$('fDiaN').textContent=F.dias.size?'('+F.dias.size+')':''}
@@ -371,7 +371,7 @@ function draw(){
   if(!p.geom||(!soloExp&&!pasa(p)))return;
   if(isPt(p)){
    const ll=L.latLng(p.geom.coordinates[1],p.geom.coordinates[0]);
-   const m=L.marker(ll,{icon:PIN});
+   const m=L.marker(ll,{icon:pinFor(p.estado)});
    const an=asNumOf(p);m.bindTooltip(esc(expName(p.expediente_id))+(an?'<br><span>Asentamiento número '+an+'</span>':''),{permanent:true,direction:'right',offset:[10,-12],className:'plab'});
    m.on('click',()=>openPopup(p)).addTo(layer);
    const o=grp.get(p.expediente_id)||{b:L.latLngBounds([]),m2:0,n:0,pt:0};
@@ -556,6 +556,12 @@ function parseLL(t){
  return(lat>26&&lat<45&&lng>-19&&lng<6)?{lat,lng}:null;
 }
 const refLabel=p=>{if(!isPt(p))return fmt(p.ref_sigpac);const c=ptInfo(p);if(c&&c.lat!=null)return llTxt(c.lat,c.lng,c.acc);return p.geom?llTxt(p.geom.coordinates[1],p.geom.coordinates[0]):String(p.ref_sigpac)};
+// pines por estado: pendiente = verde, con fotos (en curso) = amarillo, finalizado = rojo
+const PINC={pendiente:['#22c55e','#166534'],en_curso:['#eab308','#854d0e'],finalizado:['#ef4444','#991b1b']},_pinCache={};
+function pinFor(est){
+ const k=PINC[est]?est:'pendiente';
+ return _pinCache[k]||(_pinCache[k]=L.divIcon({className:'',html:'<div class="pin" style="background:'+PINC[k][0]+';border-color:'+PINC[k][1]+';--d:'+PINC[k][1]+'"></div>',iconSize:[24,24],iconAnchor:[12,24],popupAnchor:[0,-24]}));
+}
 const PIN=L.divIcon({className:'',html:'<div class="pin"></div>',iconSize:[24,24],iconAnchor:[12,24],popupAnchor:[0,-24]});
 
 // ====== AÑADIR EXPEDIENTE ======
@@ -628,7 +634,7 @@ let editId=null,removed=[];
 let pickM=null,pickMk=null,pickCb=null,pickLL=null;
 function setPick(ll){
  pickLL=ll;if(pickMk){pickM.removeLayer(pickMk);pickMk=null}
- if(ll){pickMk=L.marker(ll,{icon:PIN,draggable:true}).addTo(pickM);pickMk.on('dragend',()=>setPick(pickMk.getLatLng()))}
+ if(ll){pickMk=L.marker(ll,{icon:pinFor('pendiente'),draggable:true}).addTo(pickM);pickMk.on('dragend',()=>setPick(pickMk.getLatLng()))}
  $('pickTxt').textContent=ll?llTxt(ll.lat,ll.lng):'Toca el mapa para colocar el punto';
 }
 let pickOth=null;
