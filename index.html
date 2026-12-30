@@ -992,7 +992,7 @@ async function opfhZip(e,btn){
  for(const {l,i} of todas){
   btn.textContent=`${++k}/${todas.length}`;
   try{const d=await sb.storage.from(CFG.BUCKET).download(i.path);if(d.error)throw d.error;
-   zip.file(i.nom,await caption(d.data,`${e.nombre} · Medida ${l.med} · Factura ${l.fac}`));
+   zip.file(i.nom,await caption(d.data,`${e.nombre} · ${l.med} · ${l.fac}`));
   }catch{mal++}
  }
  const a=document.createElement('a');a.href=URL.createObjectURL(await zip.generateAsync({type:'blob'}));a.download=(safe(e.nombre)||'expediente')+'.zip';a.click();
