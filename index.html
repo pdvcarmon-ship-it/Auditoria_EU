@@ -138,6 +138,7 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
  <div id="rows"></div>
  <button class="btn g" id="addRow">+ Parcela</button>
  <div id="asBox"></div>
+ <div id="opBox" style="display:none"></div>
  <div style="margin-top:12px"><button class="btn" id="save">Guardar</button><button class="btn g" id="cancel">Cancelar</button></div>
 </div></div>
 <div class="modal" id="pickModal" style="z-index:3000"><div class="card" style="padding:10px;max-width:640px;width:100%">
@@ -227,6 +228,8 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script>
 // ====== CONFIG ======
 const CFG={
@@ -249,7 +252,7 @@ const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmt=r=>String(r||'').split(/[:\-\s,.\/]+/).filter(Boolean).join('/');
 const safe=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[\\/:*?"<>|]+/g,'_').trim();
 const norm=t=>{t=t.trim();return t?t[0].toUpperCase()+t.slice(1).toLowerCase():''};
-const TIPOS=['Olivar','Cítrico','Cereal','Viñedo','Vitícola','Apícola','Frutal','Hortícola','Otro'];
+const TIPOS=['Olivar','Cítrico','Cereal','Viñedo','Vitícola','Apícola','Frutal','Hortícola','OPFH','Otro'];
 const COLOR={pendiente:'#22c55e',en_curso:'#eab308',finalizado:'#ef4444'};
 const sb=supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_KEY);
 const $=id=>document.getElementById(id);
@@ -368,7 +371,7 @@ function draw(){
  layer.clearLayers();elabs.clearLayers();
  const grp=new Map();
  (soloExp?PARS.concat(ARCHPARS).filter(p=>p.expediente_id===soloExp):PARS).forEach(p=>{
-  if(!p.geom||(!soloExp&&!pasa(p)))return;
+  if(!p.geom||p.geom.type==='GeometryCollection'||(!soloExp&&!pasa(p)))return;
   if(isPt(p)){
    const ll=L.latLng(p.geom.coordinates[1],p.geom.coordinates[0]);
    const m=L.marker(ll,{icon:pinFor(p.estado)});
@@ -395,6 +398,7 @@ function draw(){
 function centroid(p){if(isPt(p))return L.latLng(p.geom.coordinates[1],p.geom.coordinates[0]);const b=L.geoJSON(p.geom).getBounds().getCenter();return b}
 function openPopup(p){
  const el=document.createElement('div');
+ if(isOpfh(p))return opfhPopup(p,el);
  const n=nFotos(p.id);
  el.innerHTML=`<b>${isPt(p)?'Coordenadas':'SIGPAC'}:</b> ${refLabel(p)}<br><b>Expediente:</b> ${esc(expName(p.expediente_id))}<br><b>Tipo:</b> ${esc(p.tipo||'-')}<br>${isPt(p)?'':'<b>Superficie:</b> '+geomHa(p.geom)+'<br>'}${p.fecha?'<b>Día previsto:</b> '+fmtDia(p.fecha)+'<br>':''}<b>Fotos:</b> ${n}<br>${(p.info&&p.info.reestr&&p.info.reestr.pos)?'<b>Inicio control:</b> '+p.info.reestr.pos.lat.toFixed(5)+', '+p.info.reestr.pos.lng.toFixed(5)+'<br>':''}`;
  const add=(t,cls,fn)=>{const b=document.createElement('button');b.className='btn '+cls;b.textContent=t;b.onclick=fn;el.appendChild(b)};
@@ -432,6 +436,10 @@ function resize(file,max=1600){return new Promise(async res=>{
  const cv=document.createElement('canvas');cv.width=bm.width*k;cv.height=bm.height*k;
  cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);cv.toBlob(res,'image/jpeg',.85)})}
 async function subirFotos(p,files){
+ if(p.opfhLine){
+  for(const f of files){try{p.opfhLine.fotos.push({blob:await resize(f)})}catch{toast('No se pudo leer una foto')}}
+  if(OP){OP.dirty=true;opfhRender()}return;
+ }
  files=[...files];const n=files.length;let ok=0;
  for(let i=0;i<n;i++){
   toast(n>1?`Subiendo foto ${i+1}/${n}…`:'Subiendo foto…');
@@ -489,6 +497,7 @@ $('camShot').onclick=()=>{
  cv.toBlob(async b=>{closeCam();if(b&&p)await subirFotos(p,[b])},'image/jpeg',.85);
 };
 async function finalizar(p){
+ if(isOpfh(p)&&!opfhFull(opfhLines(p)))return toast('No se puede finalizar: todas las facturas necesitan al menos una foto');
  if(!confirm('¿Marcar parcela como finalizada?'))return;
  const r=await sb.from('parcelas').update({estado:'finalizado',fecha_fin:todayStr()}).eq('id',p.id);
  if(r.error)return toast(r.error.message);
@@ -555,7 +564,7 @@ function parseLL(t){
  const lat=parseFloat(m[0].replace(',','.')),lng=parseFloat(m[1].replace(',','.'));
  return(lat>26&&lat<45&&lng>-19&&lng<6)?{lat,lng}:null;
 }
-const refLabel=p=>{if(!isPt(p))return fmt(p.ref_sigpac);const c=ptInfo(p);if(c&&c.lat!=null)return llTxt(c.lat,c.lng,c.acc);return p.geom?llTxt(p.geom.coordinates[1],p.geom.coordinates[0]):String(p.ref_sigpac)};
+const refLabel=p=>{if(isOpfh(p))return 'OPFH';if(!isPt(p))return fmt(p.ref_sigpac);const c=ptInfo(p);if(c&&c.lat!=null)return llTxt(c.lat,c.lng,c.acc);return p.geom?llTxt(p.geom.coordinates[1],p.geom.coordinates[0]):String(p.ref_sigpac)};
 // pines por estado: pendiente = verde, con fotos (en curso) = amarillo, finalizado = rojo
 const PINC={pendiente:['#22c55e','#166534'],en_curso:['#eab308','#854d0e'],finalizado:['#ef4444','#991b1b']},_pinCache={};
 function pinFor(est){
@@ -702,15 +711,21 @@ function updVit(){
  document.querySelectorAll('#rows .row').forEach(r=>{const v=isVitT(r.querySelector('.tipo').value);r.querySelector('.sup').style.display=(v&&r.querySelector('.modo').value!=='coord'&&!r.dataset.pt)?'block':'none';if(v)any=true});
  $('expOp').style.display=any?'block':'none';
 }
-$('rows').addEventListener('input',updVit);
-$('fab').onclick=()=>{editId=null;removed=[];$('mTitle').textContent='Añadir expediente';$('expName').value='';$('expNif').value='';$('expTit').value='';$('expNum').value='';$('expCod').value='';$('expOp').value='';$('rows').innerHTML='';addRow();renderAsBox();$('addModal').style.display='flex'};
+$('rows').addEventListener('input',ev=>{
+ updVit();
+ if(!ev.target.classList.contains('tipo')||!isOpfhT(ev.target.value))return;
+ if(editId){ev.target.value='';return toast('OPFH debe ser un expediente independiente: crea uno nuevo')}
+ ev.target.blur();opfhStart(null);
+});
+$('fab').onclick=()=>{OP=null;opfhUI();editId=null;removed=[];$('mTitle').textContent='Añadir expediente';$('expName').value='';$('expNif').value='';$('expTit').value='';$('expNum').value='';$('expCod').value='';$('expOp').value='';$('rows').innerHTML='';addRow();renderAsBox();$('addModal').style.display='flex'};
 function openEdit(e){
- editId=e.id;removed=[];$('mTitle').textContent='Editar expediente';$('expName').value=e.nombre;$('expNif').value=e.nif||'';$('expTit').value=e.titular||'';$('expNum').value=e.num_exp||'';$('expCod').value=e.cod_expl||'';$('expOp').value=(e.info&&e.info.reestr&&e.info.reestr.num_op)||'';$('rows').innerHTML='';
+ OP=null;opfhUI();editId=e.id;removed=[];$('mTitle').textContent='Editar expediente';$('expName').value=e.nombre;$('expNif').value=e.nif||'';$('expTit').value=e.titular||'';$('expNum').value=e.num_exp||'';$('expCod').value=e.cod_expl||'';$('expOp').value=(e.info&&e.info.reestr&&e.info.reestr.num_op)||'';$('rows').innerHTML='';
  PARS.filter(p=>p.expediente_id===e.id).forEach(p=>addRow(refLabel(p),p.tipo||'',p.id,(p.info&&p.info.reestr&&p.info.reestr.sup>0)?String(p.info.reestr.sup).replace('.',','):'',isPt(p)));
- addRow();renderAsBox();$('addModal').style.display='flex';
+ const op=opfhPar(e.id);if(op){$('rows').innerHTML='';opfhStart(op)}else{addRow();renderAsBox()}
+ $('addModal').style.display='flex';
 }
 $('addRow').onclick=()=>addRow();
-$('cancel').onclick=()=>$('addModal').style.display='none';
+$('cancel').onclick=()=>{if(OP&&OP.dirty&&!confirm('¿Cerrar sin guardar los cambios?'))return;OP=null;$('addModal').style.display='none'};
 
 async function getGeom(ref){
  const p=ref.split(/[:\-\s,.\/]+/).filter(Boolean);
@@ -723,6 +738,7 @@ async function getGeom(ref){
  return f.geometry;
 }
 $('save').onclick=async()=>{
+ if(OP)return opfhSave();
  const nombre=$('expName').value.trim();
  const nif=$('expNif').value.trim(),titular=$('expTit').value.trim(),numexp=$('expNum').value.trim(),codexp=$('expCod').value.trim();
  const ex0=editId?EXPS.find(x=>x.id===editId):null,extra={};
@@ -872,6 +888,137 @@ $('xl').onchange=async ev=>{
  }catch(e){if(e)toast(e.message||'Error al importar')}
  btn.disabled=false;btn.textContent=txt;
 };
+
+// ====== OPFH: facturas por medida (sin parcelas ni coordenadas; pin opcional) ======
+const isOpfhT=t=>String(t||'').trim().toUpperCase()==='OPFH';
+const isOpfh=p=>isOpfhT(p.tipo);
+const opfhPar=id=>PARS.concat(ARCHPARS).find(p=>p.expediente_id===id&&isOpfh(p));
+const opfhLines=p=>(p&&p.info&&p.info.opfh&&p.info.opfh.lineas)||[];
+const opfhFull=ls=>ls.length>0&&ls.every(l=>(l.fotos||[]).length);
+const cmpTxt=(a,b)=>String(a).localeCompare(String(b),'es',{numeric:true,sensitivity:'base'});
+let OP=null; // formulario abierto: {pid, pin, lines, borrar, dirty}
+const newLine=()=>({id:newAsId(),med:'',fac:'',fotos:[]});
+function opfhUI(){
+ const on=!!OP;
+ ['expNum','expCod','rows','addRow','asBox'].forEach(id=>$(id).style.display=on?'none':'');
+ if(on)$('expOp').style.display='none';
+ $('opBox').style.display=on?'block':'none';
+}
+function opfhStart(par){
+ OP={pid:par?par.id:null,pin:par&&isPt(par)?{lat:par.geom.coordinates[1],lng:par.geom.coordinates[0]}:null,
+  lines:JSON.parse(JSON.stringify(opfhLines(par))),borrar:[],dirty:false};
+ if(!OP.lines.length)OP.lines.push(newLine());
+ opfhUI();opfhRender();
+}
+function opfhRender(){
+ const b=$('opBox');b.innerHTML='';
+ const top=mk('div','f2');top.style.cssText='margin:6px 0;flex-wrap:wrap';
+ const tit=mk('b','','Tipología: OPFH');tit.style.flex='1';top.append(tit);
+ const boton=(t,cls,fn)=>{const x=mk('button','btn '+cls,t);x.type='button';x.style.margin='0';x.onclick=fn;return x};
+ if(!editId)top.append(boton('Cambiar tipología','g',()=>{if(OP.lines.some(l=>l.med||l.fac||l.fotos.length)&&!confirm('Se descartarán las facturas escritas.'))return;OP=null;$('rows').innerHTML='';addRow();opfhUI();updVit()}));
+ b.append(top);
+ const pr=mk('div','f2');pr.style.flexWrap='wrap';
+ pr.append(boton(OP.pin?'📍 Mover pin':'📍 Poner pin (opcional)','b',()=>pickMap(OP.pin,ll=>{OP.pin={lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)};OP.dirty=true;opfhRender()})));
+ if(OP.pin)pr.append(boton('Quitar pin','g',()=>{OP.pin=null;OP.dirty=true;opfhRender()}),mk('small','',llTxt(OP.pin.lat,OP.pin.lng)));
+ b.append(pr);
+ const grid=()=>{const g=mk('div');g.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 92px;gap:6px;align-items:center;margin-top:8px';return g};
+ const h=grid();h.append(mk('small','','Medida'),mk('small','','Factura'),mk('small','','Fotos'));b.append(h);
+ const dl=mk('datalist');dl.id='opMeds';
+ [...new Set(OP.lines.map(l=>l.med.trim()).filter(Boolean))].sort(cmpTxt).forEach(m=>{const o=mk('option');o.value=m;dl.append(o)});b.append(dl);
+ OP.lines.forEach((l,i)=>{
+  const g=grid();
+  const med=vIn(l.med,v=>{l.med=v;OP.dirty=true},'Medida','text'),fac=vIn(l.fac,v=>{l.fac=v;OP.dirty=true},'Nombre factura','text');
+  med.setAttribute('list','opMeds');med.style.margin=fac.style.margin='0';
+  g.append(med,fac,boton('📷 +'+(l.fotos.length?' ('+l.fotos.length+')':''),'',()=>openCam({opfhLine:l})));
+  b.append(g);
+  const f=mk('div','f2');f.style.cssText='flex-wrap:wrap;margin-top:4px;padding-bottom:8px;border-bottom:1px solid #eee';
+  l.fotos.forEach((ft,j)=>{
+   f.append(boton('📎 '+(j+1)+(ft.blob?' (sin guardar)':''),'g',async()=>{
+    if(ft.blob)return window.open(URL.createObjectURL(ft.blob),'_blank');
+    const q=await sb.storage.from(CFG.BUCKET).createSignedUrl(ft.path,600);if(q.error)return toast('No se puede abrir la foto');window.open(q.data.signedUrl,'_blank')}),
+   boton('✕','r',()=>{if(!confirm('¿Eliminar esta foto?'))return;if(ft.path)OP.borrar.push(ft.path);l.fotos.splice(j,1);OP.dirty=true;opfhRender()}));
+  });
+  const q=boton('Quitar línea','g',()=>{if((l.med||l.fac||l.fotos.length)&&!confirm('¿Quitar esta factura y sus fotos?'))return;l.fotos.forEach(x=>x.path&&OP.borrar.push(x.path));OP.lines.splice(i,1);OP.dirty=true;opfhRender()});
+  q.style.marginLeft='auto';f.append(q);b.append(f);
+ });
+ b.append(boton('+ Factura','g',()=>{const u=OP.lines[OP.lines.length-1],n=newLine();if(u)n.med=u.med;OP.lines.push(n);OP.dirty=true;opfhRender()}));
+}
+async function opfhSave(){
+ const nombre=$('expName').value.trim();
+ if(!nombre)return toast('Pon el nombre del expediente');
+ const lines=OP.lines.filter(l=>l.med.trim()||l.fac.trim()||l.fotos.length);
+ if(lines.some(l=>!l.med.trim()||!l.fac.trim()))return toast('Cada línea necesita medida y nombre de factura');
+ const datos={nombre,nif:$('expNif').value.trim()||null,titular:$('expTit').value.trim()||null};
+ $('save').disabled=true;
+ try{
+  if(editId){const r=await sb.from('expedientes').update(datos).eq('id',editId);if(r.error)throw r.error}
+  else{const r=await sb.from('expedientes').insert(datos).select().single();if(r.error)throw r.error;editId=r.data.id}
+  // sin pin se guarda una geometría vacía: no se dibuja en el mapa
+  const geom=OP.pin?{type:'Point',coordinates:[OP.pin.lng,OP.pin.lat]}:{type:'GeometryCollection',geometries:[]};
+  if(!OP.pid){const r=await sb.from('parcelas').insert({expediente_id:editId,ref_sigpac:'OPFH',tipo:'OPFH',geom,estado:'pendiente'}).select().single();if(r.error)throw r.error;OP.pid=r.data.id}
+  const fotos=lines.flatMap(l=>l.fotos),nuevas=fotos.filter(f=>f.blob);
+  let k=0,fallos=0;
+  for(const f of nuevas){
+   toast(`Subiendo foto ${++k}/${nuevas.length}…`);
+   try{
+    const path=`${uid}/${editId}/${OP.pid}/${Date.now()}_${k}.jpg`;
+    const up=await sb.storage.from(CFG.BUCKET).upload(path,f.blob,{contentType:'image/jpeg'});if(up.error)throw up.error;
+    const ins=await sb.from('fotos').insert({parcela_id:OP.pid,expediente_id:editId,path});if(ins.error)throw ins.error;
+    f.path=path;delete f.blob;
+   }catch{fallos++}
+  }
+  const limpio=lines.map(l=>({id:l.id,med:l.med.trim(),fac:l.fac.trim(),fotos:l.fotos.filter(f=>f.path).map(f=>({path:f.path}))}));
+  const prev=PARS.find(p=>p.id===OP.pid),estado=!limpio.some(l=>l.fotos.length)?'pendiente':(prev&&prev.estado==='finalizado'&&opfhFull(limpio))?'finalizado':'en_curso';
+  const r=await sb.from('parcelas').update({geom,estado,info:Object.assign({},prev&&prev.info,{opfh:{lineas:limpio}})}).eq('id',OP.pid);if(r.error)throw r.error;
+  if(OP.borrar.length){
+   const d=await sb.from('fotos').delete().in('path',OP.borrar);if(d.error)throw d.error;
+   await sb.storage.from(CFG.BUCKET).remove(OP.borrar);OP.borrar=[];
+  }
+  await load();
+  if(fallos){toast(fallos+' foto(s) sin subir: pulsa Guardar para reintentar');opfhRender()}
+  else{OP=null;$('addModal').style.display='none';draw.fit=0;draw();toast('Expediente guardado')}
+ }catch(e){toast(e.message||'Error al guardar')}
+ $('save').disabled=false;
+}
+// líneas ordenadas por medida, con el nombre de cada imagen (el mismo en el ZIP y en el PDF)
+function opfhOrden(e){
+ const base=safe(e.nombre)||'expediente',usados={};
+ return opfhLines(opfhPar(e.id)).slice().sort((a,b)=>cmpTxt(a.med,b.med)||cmpTxt(a.fac,b.fac)).map(l=>({...l,imgs:(l.fotos||[]).map(f=>{
+  const k=[base,safe(l.med),safe(l.fac)].join('_');usados[k]=(usados[k]||0)+1;return{path:f.path,nom:k+'_'+usados[k]+'.jpg'}})}));
+}
+async function opfhZip(e,btn){
+ const txt=btn.textContent;btn.disabled=true;
+ const zip=new JSZip(),todas=opfhOrden(e).flatMap(l=>l.imgs.map(i=>({l,i})));let k=0,mal=0;
+ for(const {l,i} of todas){
+  btn.textContent=`${++k}/${todas.length}`;
+  try{const d=await sb.storage.from(CFG.BUCKET).download(i.path);if(d.error)throw d.error;
+   zip.file(i.nom,await caption(d.data,`${e.nombre} · Medida ${l.med} · Factura ${l.fac}`));
+  }catch{mal++}
+ }
+ const a=document.createElement('a');a.href=URL.createObjectURL(await zip.generateAsync({type:'blob'}));a.download=(safe(e.nombre)||'expediente')+'.zip';a.click();
+ btn.textContent=txt;btn.disabled=false;
+ if(mal)toast(mal+' foto(s) no se pudieron descargar');
+}
+function opfhPdf(e){
+ if(!window.jspdf)return toast('No se pudo cargar el generador de PDF');
+ const ls=opfhOrden(e);if(!ls.length)return toast('Este expediente no tiene facturas');
+ const doc=new jspdf.jsPDF();
+ doc.setFontSize(14);doc.text('Expediente: '+e.nombre,14,16);
+ doc.setFontSize(10);doc.text(`Titular: ${e.titular||'-'}    NIF: ${e.nif||'-'}    Tipología: OPFH`,14,23);
+ doc.autoTable({startY:28,head:[['Medida','Factura','Imágenes']],body:ls.map(l=>[l.med,l.fac,l.imgs.map(i=>i.nom).join('\n')||'Sin fotografía']),
+  theme:'grid',styles:{fontSize:9,overflow:'linebreak',valign:'middle'},headStyles:{fillColor:[22,163,74]},columnStyles:{0:{cellWidth:32},1:{cellWidth:55}},rowPageBreak:'avoid'});
+ doc.save('OPFH_'+(safe(e.nombre)||'expediente')+'.pdf');
+}
+function opfhPopup(p,el){
+ const e=EXPS.find(x=>x.id===p.expediente_id),ls=opfhLines(p);
+ el.innerHTML=`<b>Expediente:</b> ${esc(expName(p.expediente_id))}<br><b>Tipo:</b> OPFH<br>${ls.length} factura(s) · ${nFotos(p.id)} foto(s)<br>`;
+ const add=(t,c,fn)=>{const b=document.createElement('button');b.className='btn '+c;b.textContent=t;b.onclick=fn;el.appendChild(b)};
+ const c=centroid(p);
+ add('Ir','b',()=>window.open(`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}&travelmode=driving`,'_blank'));
+ if(e)add('Editar expediente','g',()=>{map.closePopup();openEdit(e)});
+ if(nFotos(p.id)&&p.estado!=='finalizado')add('Finalizado','r',()=>finalizar(p));
+ L.popup().setLatLng(c).setContent(el).openOn(map);
+}
 
 // ====== INFORMACIÓN POR EXPEDIENTE (ganado / riego) ======
 const kindsOf=t=>{
@@ -1946,11 +2093,13 @@ function renderExps(){
   const np=PARS.filter(p=>p.expediente_id===e.id).length;
   const d=document.createElement('div');d.className='exp';
   const tp=[...new Set(PARS.filter(p=>p.expediente_id===e.id).map(p=>p.tipo).filter(Boolean))].join(', ');
-  d.innerHTML=`<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${COLOR[expEstado(e.id)]};margin-right:6px"></span><b>${esc(e.nombre)}</b><br><small>${np} parcelas · ${n} fotos${tp?' · '+esc(tp):''}</small></div>`;
+  d.innerHTML=`<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${COLOR[expEstado(e.id)]};margin-right:6px"></span><b>${esc(e.nombre)}</b><br><small>${opfhPar(e.id)?opfhLines(opfhPar(e.id)).length+' facturas':np+' parcelas'} · ${n} fotos${tp?' · '+esc(tp):''}</small></div>`;
   d.querySelector('b').after(eyeBtn(e));
   const bx=document.createElement('div');
   const add=(t,cls,fn,dis)=>{const b=document.createElement('button');b.className='btn '+cls;b.textContent=t;b.disabled=!!dis;b.onclick=()=>fn(b);bx.appendChild(b)};
-  add('Descargar ZIP','',b=>zipExp(e,b),!n);
+  const op=opfhPar(e.id);
+  add('Descargar ZIP','',b=>op?opfhZip(e,b):zipExp(e,b),!n);
+  if(op){add('Descargar PDF','b',()=>opfhPdf(e));if(op.estado!=='finalizado')add('Finalizar','r',()=>finalizar(op),!n)}
   add('Editar','g',()=>openEdit(e));
   add('Eliminar','r',()=>delExp(e));
   add('Archivar','g',()=>archivar(e),expEstado(e.id)!=='finalizado');
@@ -2114,7 +2263,7 @@ function renderPend(){
    const l=document.createElement('label');l.style.cssText='display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0 3px 4px';
    const c=document.createElement('input');c.type='checkbox';c.style.cssText='width:auto;margin:0';c.checked=PSEL.has(p.id);
    c.onchange=()=>{c.checked?PSEL.add(p.id):PSEL.delete(p.id);$('pSel').textContent=PSEL.size?PSEL.size+' seleccionadas':''};
-   const t=document.createElement('span');t.textContent=refLabel(p)+' · '+(p.tipo||'-')+(isPt(p)?'':' · '+geomHa(p.geom));
+   const t=document.createElement('span');t.textContent=refLabel(p)+' · '+(p.tipo||'-')+(isPt(p)||isOpfh(p)?'':' · '+geomHa(p.geom));
    l.append(c,t);
    if(p.fecha){const tg=document.createElement('span');tg.className='ptag';tg.textContent=fmtDia(p.fecha);l.appendChild(tg)}
    card.appendChild(l);
