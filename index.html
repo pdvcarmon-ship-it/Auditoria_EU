@@ -907,6 +907,15 @@ function opfhUI(){
  if(on)$('expOp').style.display='none';
  $('opBox').style.display=on?'block':'none';
 }
+// admite "lat, lng" o UTM "X Y huso"
+function opfhParse(t){
+ let ll=parseLL(t);
+ if(!ll){
+  const m=String(t).trim().match(/^(\d{6}(?:[.,]\d+)?)[\s;,]+(\d{7}(?:[.,]\d+)?)[\s;,]+(?:H(?:uso)?\s*)?(2[89]|3[01])\s*[NS]?$/i);
+  if(m)ll=utmToLL(+m[1].replace(',','.'),+m[2].replace(',','.'),+m[3]);
+ }
+ return ll&&ll.lat>26&&ll.lat<45&&ll.lng>-19&&ll.lng<6?{lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)}:null;
+}
 function opfhStart(par){
  OP={pid:par?par.id:null,pin:par&&isPt(par)?{lat:par.geom.coordinates[1],lng:par.geom.coordinates[0]}:null,
   lines:JSON.parse(JSON.stringify(opfhLines(par))),borrar:[],dirty:false};
@@ -921,9 +930,12 @@ function opfhRender(){
  if(!editId)top.append(boton('Cambiar tipología','g',()=>{if(OP.lines.some(l=>l.med||l.fac||l.fotos.length)&&!confirm('Se descartarán las facturas escritas.'))return;OP=null;$('rows').innerHTML='';addRow();opfhUI();updVit()}));
  b.append(top);
  const pr=mk('div','f2');pr.style.flexWrap='wrap';
- pr.append(boton(OP.pin?'📍 Mover pin':'📍 Poner pin (opcional)','b',()=>pickMap(OP.pin,ll=>{OP.pin={lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)};OP.dirty=true;opfhRender()})));
- if(OP.pin)pr.append(boton('Quitar pin','g',()=>{OP.pin=null;OP.dirty=true;opfhRender()}),mk('small','',llTxt(OP.pin.lat,OP.pin.lng)));
+ pr.append(boton(OP.pin?'📍 Mover pin':'📍 Poner pin (opcional)','b',()=>pickMap(OP.pin,ll=>{OP.pin={lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)};OP.coTxt=null;OP.coMal=false;OP.dirty=true;opfhRender()})));
  b.append(pr);
+ const co=mk('input');co.type='text';co.placeholder='Coordenadas: 37.38912, -5.98450  o  UTM X Y huso';
+ co.value=OP.coTxt!=null?OP.coTxt:OP.pin?OP.pin.lat+', '+OP.pin.lng:'';
+ co.oninput=()=>{const t=co.value.trim(),ll=opfhParse(t);OP.coTxt=co.value;OP.coMal=!!t&&!ll;OP.pin=ll;OP.dirty=true;co.style.borderColor=OP.coMal?'#dc2626':''};
+ b.append(co);
  const grid=()=>{const g=mk('div');g.style.cssText='display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,1.6fr) 84px;gap:6px;align-items:center;margin-top:8px';return g};
  const h=grid();h.append(mk('small','','PDF'),mk('small','','Medida'),mk('small','','Factura'),mk('small','','Fotos'));b.append(h);
  const dl=mk('datalist');dl.id='opMeds';
@@ -949,6 +961,7 @@ function opfhRender(){
  b.append(boton('+ Factura','g',()=>{const u=OP.lines[OP.lines.length-1],n=newLine();if(u)n.med=u.med;OP.lines.push(n);OP.dirty=true;opfhRender()}));
 }
 async function opfhSave(){
+ if(OP.coMal)return toast('Coordenadas no válidas: corrígelas o borra el campo');
  const nombre=$('expName').value.trim();
  if(!nombre)return toast('Pon el nombre del expediente');
  const lines=OP.lines.filter(l=>l.med.trim()||l.fac.trim()||l.fotos.length);
