@@ -228,6 +228,7 @@ textarea{width:100%;padding:10px;margin:4px 0;border:1px solid #ccc;border-radiu
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script>
@@ -437,7 +438,7 @@ function resize(file,max=1600){return new Promise(async res=>{
  cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);cv.toBlob(res,'image/jpeg',.85)})}
 async function subirFotos(p,files){
  if(p.opfhLine){
-  for(const f of files){try{p.opfhLine.fotos.push({blob:await resize(f)})}catch{toast('No se pudo leer una foto')}}
+  for(const f of files){try{const g=await opfhGps(f,p.live);p.opfhLine.fotos.push({blob:await resize(f),...g})}catch{toast('No se pudo leer una foto')}}
   if(OP){OP.dirty=true;opfhRender()}return;
  }
  files=[...files];const n=files.length;let ok=0;
@@ -460,21 +461,23 @@ async function subirFotos(p,files){
 }
 $('file').onchange=async e=>{
  const f=e.target.files[0];e.target.value='';if(!f||!currentPar)return;
- closeCam();await subirFotos(currentPar,[f]);
+ closeCam();if(currentPar)currentPar.live=true;await subirFotos(currentPar,[f]);
 };
 // Importar fotos del teléfono (varias a la vez); se guardan igual que las hechas con cámara
 $('fileGal').onchange=async e=>{
  const fs=[...e.target.files].sort((a,b)=>a.lastModified-b.lastModified);e.target.value='';
  if(!fs.length||!currentPar)return;
- closeCam();await subirFotos(currentPar,fs);
+ closeCam();if(currentPar)currentPar.live=false;await subirFotos(currentPar,fs);
 };
 // ====== CÁMARA CON ACCESO A GALERÍA ======
 let camStream=null;
 function closeCam(){
+ if(opfhW!=null){navigator.geolocation.clearWatch(opfhW);opfhW=null}
  if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}
  $('camV').srcObject=null;$('cam').style.display='none';
 }
 async function openCam(p){
+ if(p.opfhLine)opfhWatch();
  currentPar=p;$('cam').style.display='flex';$('camMsg').style.display='none';
  try{
   camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}},audio:false});
@@ -493,7 +496,7 @@ $('camShot').onclick=()=>{
  const k=Math.min(1,1600/Math.max(v.videoWidth,v.videoHeight));
  const cv=document.createElement('canvas');cv.width=Math.round(v.videoWidth*k);cv.height=Math.round(v.videoHeight*k);
  cv.getContext('2d').drawImage(v,0,0,cv.width,cv.height);
- const p=currentPar;
+ const p=currentPar;if(p)p.live=true;
  cv.toBlob(async b=>{closeCam();if(b&&p)await subirFotos(p,[b])},'image/jpeg',.85);
 };
 async function finalizar(p){
@@ -897,7 +900,7 @@ const opfhLines=p=>(p&&p.info&&p.info.opfh&&p.info.opfh.lineas)||[];
 const opfhFull=ls=>ls.length>0&&ls.every(l=>(l.fotos||[]).length);
 const cmpTxt=(a,b)=>String(a).localeCompare(String(b),'es',{numeric:true,sensitivity:'base'});
 let OP=null; // formulario abierto: {pid, pin, lines, borrar, dirty}
-const newLine=()=>({id:newAsId(),med:'',fac:'',fotos:[]});
+const newLine=()=>({id:newAsId(),med:'',fac:'',pdf:false,fotos:[]});
 function opfhUI(){
  const on=!!OP;
  ['expNum','expCod','rows','addRow','asBox'].forEach(id=>$(id).style.display=on?'none':'');
@@ -921,19 +924,21 @@ function opfhRender(){
  pr.append(boton(OP.pin?'📍 Mover pin':'📍 Poner pin (opcional)','b',()=>pickMap(OP.pin,ll=>{OP.pin={lat:+ll.lat.toFixed(6),lng:+ll.lng.toFixed(6)};OP.dirty=true;opfhRender()})));
  if(OP.pin)pr.append(boton('Quitar pin','g',()=>{OP.pin=null;OP.dirty=true;opfhRender()}),mk('small','',llTxt(OP.pin.lat,OP.pin.lng)));
  b.append(pr);
- const grid=()=>{const g=mk('div');g.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 92px;gap:6px;align-items:center;margin-top:8px';return g};
- const h=grid();h.append(mk('small','','Medida'),mk('small','','Factura'),mk('small','','Fotos'));b.append(h);
+ const grid=()=>{const g=mk('div');g.style.cssText='display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,1.6fr) 84px;gap:6px;align-items:center;margin-top:8px';return g};
+ const h=grid();h.append(mk('small','','PDF'),mk('small','','Medida'),mk('small','','Factura'),mk('small','','Fotos'));b.append(h);
  const dl=mk('datalist');dl.id='opMeds';
  [...new Set(OP.lines.map(l=>l.med.trim()).filter(Boolean))].sort(cmpTxt).forEach(m=>{const o=mk('option');o.value=m;dl.append(o)});b.append(dl);
  OP.lines.forEach((l,i)=>{
   const g=grid();
   const med=vIn(l.med,v=>{l.med=v;OP.dirty=true},'Medida','text'),fac=vIn(l.fac,v=>{l.fac=v;OP.dirty=true},'Nombre factura','text');
   med.setAttribute('list','opMeds');med.style.margin=fac.style.margin='0';
-  g.append(med,fac,boton('📷 +'+(l.fotos.length?' ('+l.fotos.length+')':''),'',()=>openCam({opfhLine:l})));
+  const chk=mk('input');chk.type='checkbox';chk.checked=!!l.pdf;chk.title='PDF con plano';chk.style.cssText='width:22px;height:22px;margin:0';
+  chk.onchange=()=>{l.pdf=chk.checked;OP.dirty=true};
+  g.append(chk,med,fac,boton('📷 +'+(l.fotos.length?' ('+l.fotos.length+')':''),'',()=>openCam({opfhLine:l})));
   b.append(g);
   const f=mk('div','f2');f.style.cssText='flex-wrap:wrap;margin-top:4px;padding-bottom:8px;border-bottom:1px solid #eee';
   l.fotos.forEach((ft,j)=>{
-   f.append(boton('📎 '+(j+1)+(ft.blob?' (sin guardar)':''),'g',async()=>{
+   f.append(boton('📎 '+(j+1)+(ft.lat==null?' (sin GPS)':'')+(ft.blob?' (sin guardar)':''),'g',async()=>{
     if(ft.blob)return window.open(URL.createObjectURL(ft.blob),'_blank');
     const q=await sb.storage.from(CFG.BUCKET).createSignedUrl(ft.path,600);if(q.error)return toast('No se puede abrir la foto');window.open(q.data.signedUrl,'_blank')}),
    boton('✕','r',()=>{if(!confirm('¿Eliminar esta foto?'))return;if(ft.path)OP.borrar.push(ft.path);l.fotos.splice(j,1);OP.dirty=true;opfhRender()}));
@@ -967,7 +972,7 @@ async function opfhSave(){
     f.path=path;delete f.blob;
    }catch{fallos++}
   }
-  const limpio=lines.map(l=>({id:l.id,med:l.med.trim(),fac:l.fac.trim(),fotos:l.fotos.filter(f=>f.path).map(f=>({path:f.path}))}));
+  const limpio=lines.map(l=>({id:l.id,med:l.med.trim(),fac:l.fac.trim(),pdf:!!l.pdf,fotos:l.fotos.filter(f=>f.path).map(f=>({path:f.path,lat:f.lat,lng:f.lng}))}));
   const prev=PARS.find(p=>p.id===OP.pid),estado=!limpio.some(l=>l.fotos.length)?'pendiente':(prev&&prev.estado==='finalizado'&&opfhFull(limpio))?'finalizado':'en_curso';
   const r=await sb.from('parcelas').update({geom,estado,info:Object.assign({},prev&&prev.info,{opfh:{lineas:limpio}})}).eq('id',OP.pid);if(r.error)throw r.error;
   if(OP.borrar.length){
@@ -984,7 +989,52 @@ async function opfhSave(){
 function opfhOrden(e){
  const base=safe(e.nombre)||'expediente',usados={};
  return opfhLines(opfhPar(e.id)).slice().sort((a,b)=>cmpTxt(a.med,b.med)||cmpTxt(a.fac,b.fac)).map(l=>({...l,imgs:(l.fotos||[]).map(f=>{
-  const k=[base,safe(l.med),safe(l.fac)].join('_');usados[k]=(usados[k]||0)+1;return{path:f.path,nom:k+'_'+usados[k]+'.jpg'}})}));
+  const k=[base,safe(l.med),safe(l.fac)].join('_');usados[k]=(usados[k]||0)+1;return{path:f.path,lat:f.lat,lng:f.lng,nom:k+'_'+usados[k]+'.jpg'}})}));
+}
+let opfhW=null,opfhPos=null;
+const gpsOk={enableHighAccuracy:true,timeout:8000,maximumAge:5000};
+const ll6=(a,b)=>({lat:+a.toFixed(6),lng:+b.toFixed(6)});
+function opfhWatch(){
+ if(!navigator.geolocation||opfhW!=null)return;opfhPos=null;
+ opfhW=navigator.geolocation.watchPosition(p=>opfhPos={...ll6(p.coords.latitude,p.coords.longitude),t:Date.now()},()=>{},gpsOk);
+}
+// GPS de la propia imagen; si es una foto recién hecha, la posición del móvil. Las de galería sin GPS quedan sin ubicación
+async function opfhGps(f,live){
+ try{const g=await exifr.gps(f);if(g&&Number.isFinite(g.latitude))return ll6(g.latitude,g.longitude)}catch{}
+ if(!live||!navigator.geolocation)return{};
+ if(opfhPos&&Date.now()-opfhPos.t<30000)return{lat:opfhPos.lat,lng:opfhPos.lng};
+ return new Promise(res=>navigator.geolocation.getCurrentPosition(p=>res(ll6(p.coords.latitude,p.coords.longitude)),()=>{toast('Foto sin ubicación: activa el GPS');res({})},gpsOk));
+}
+const opfhTiles={};
+const opfhTile=url=>opfhTiles[url]||(opfhTiles[url]=new Promise(res=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>res(i);i.onerror=()=>{delete opfhTiles[url];res(null)};i.src=url}));
+// plano satélite con todos los puntos en verde y el de la página en rojo
+async function opfhPlano(pts,actual){
+ const W=900,cv=document.createElement('canvas');cv.width=cv.height=W;const c=cv.getContext('2d');
+ const px=(p,z)=>{const n=256*2**z,s=Math.sin(p.lat*Math.PI/180);return[(p.lng+180)/360*n,(.5-Math.log((1+s)/(1-s))/(4*Math.PI))*n]};
+ let z=18,xs,ys;
+ for(;;z--){const q=pts.map(p=>px(p,z));xs=q.map(v=>v[0]);ys=q.map(v=>v[1]);if(z<=3||Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))<=W-160)break}
+ const x0=(Math.min(...xs)+Math.max(...xs))/2-W/2,y0=(Math.min(...ys)+Math.max(...ys))/2-W/2;
+ c.fillStyle='#e5e7eb';c.fillRect(0,0,W,W);
+ const jobs=[];
+ for(let tx=Math.floor(x0/256);tx*256<x0+W;tx++)for(let ty=Math.floor(y0/256);ty*256<y0+W;ty++)
+  jobs.push(opfhTile(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`).then(i=>i&&c.drawImage(i,tx*256-x0,ty*256-y0)));
+ await Promise.all(jobs);
+ const punto=(p,col)=>{const[x,y]=px(p,z);c.beginPath();c.arc(x-x0,y-y0,14,0,7);c.fillStyle=col;c.fill();c.lineWidth=4;c.strokeStyle='#fff';c.stroke()};
+ pts.filter(p=>p!==actual).forEach(p=>punto(p,'#16a34a'));
+ if(actual)punto(actual,'#dc2626');
+ c.font='18px sans-serif';c.fillStyle='rgba(255,255,255,.8)';c.fillRect(W-90,W-26,90,26);c.fillStyle='#000';c.fillText('© Esri',W-74,W-7);
+ return cv.toDataURL('image/jpeg',.85);
+}
+async function opfhPdfFotos(imgs){
+ const doc=new jspdf.jsPDF({orientation:'landscape'}),pts=imgs.filter(i=>i.lat!=null);
+ for(let k=0;k<imgs.length;k++){
+  const i=imgs[k];if(k)doc.addPage();
+  const bm=await createImageBitmap(i.blob),e=Math.min(182/bm.width,194/bm.height),w=bm.width*e,h=bm.height*e;
+  doc.addImage(new Uint8Array(await i.blob.arrayBuffer()),'JPEG',8+(182-w)/2,8+(194-h)/2,w,h);
+  if(pts.length)doc.addImage(await opfhPlano(pts,i.lat!=null?i:null),'JPEG',194,56.5,97,97);
+  if(i.lat==null){doc.setFontSize(10);doc.text('Foto sin ubicación',242.5,pts.length?161:105,{align:'center'})}
+ }
+ return doc.output('blob');
 }
 async function opfhZip(e,btn){
  const txt=btn.textContent;btn.disabled=true;
@@ -992,8 +1042,17 @@ async function opfhZip(e,btn){
  for(const {l,i} of todas){
   btn.textContent=`${++k}/${todas.length}`;
   try{const d=await sb.storage.from(CFG.BUCKET).download(i.path);if(d.error)throw d.error;
+   i.blob=d.data;
    zip.file(i.nom,await caption(d.data,`${e.nombre} · ${l.med} · ${l.fac}`));
   }catch{mal++}
+ }
+ // un PDF con plano por cada factura marcada
+ const grupos={};
+ for(const {l,i} of todas){const k=[safe(e.nombre)||'expediente',safe(l.med),safe(l.fac)].join('_');const g=grupos[k]||(grupos[k]={pdf:false,imgs:[]});g.pdf=g.pdf||l.pdf;if(i.blob)g.imgs.push(i)}
+ for(const [k,g] of Object.entries(grupos)){
+  if(!g.pdf||!g.imgs.length)continue;
+  btn.textContent='PDF…';
+  try{if(!window.jspdf)throw 0;zip.file(k+'.pdf',await opfhPdfFotos(g.imgs))}catch{toast('No se pudo crear el PDF de '+k)}
  }
  const a=document.createElement('a');a.href=URL.createObjectURL(await zip.generateAsync({type:'blob'}));a.download=(safe(e.nombre)||'expediente')+'.zip';a.click();
  btn.textContent=txt;btn.disabled=false;
