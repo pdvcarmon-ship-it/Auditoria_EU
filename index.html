@@ -1039,14 +1039,15 @@ async function opfhPlano(pts,actual){
  c.font='18px sans-serif';c.fillStyle='rgba(255,255,255,.8)';c.fillRect(W-90,W-26,90,26);c.fillStyle='#000';c.fillText('© Esri',W-74,W-7);
  return cv.toDataURL('image/jpeg',.85);
 }
-async function opfhPdfFotos(imgs){
+async function opfhPdfFotos(imgs,titulo){
  const doc=new jspdf.jsPDF({orientation:'landscape'}),pts=imgs.filter(i=>i.lat!=null);
  for(let k=0;k<imgs.length;k++){
   const i=imgs[k];if(k)doc.addPage();
-  const bm=await createImageBitmap(i.blob),e=Math.min(182/bm.width,194/bm.height),w=bm.width*e,h=bm.height*e;
-  doc.addImage(new Uint8Array(await i.blob.arrayBuffer()),'JPEG',8+(182-w)/2,8+(194-h)/2,w,h);
-  if(pts.length)doc.addImage(await opfhPlano(pts,i.lat!=null?i:null),'JPEG',194,56.5,97,97);
-  if(i.lat==null){doc.setFontSize(10);doc.text('Foto sin ubicación',242.5,pts.length?161:105,{align:'center'})}
+  doc.setFontSize(18);doc.text(doc.splitTextToSize(titulo,280)[0],148.5,13,{align:'center'});
+  const bm=await createImageBitmap(i.blob),e=Math.min(182/bm.width,182/bm.height),w=bm.width*e,h=bm.height*e;
+  doc.addImage(new Uint8Array(await i.blob.arrayBuffer()),'JPEG',8+(182-w)/2,20+(182-h)/2,w,h);
+  if(pts.length)doc.addImage(await opfhPlano(pts,i.lat!=null?i:null),'JPEG',194,62.5,97,97);
+  if(i.lat==null){doc.setFontSize(10);doc.text('Foto sin ubicación',242.5,pts.length?167:111,{align:'center'})}
  }
  return doc.output('blob');
 }
@@ -1062,11 +1063,11 @@ async function opfhZip(e,btn){
  }
  // un PDF con plano por cada factura marcada
  const grupos={};
- for(const {l,i} of todas){const k=[safe(e.nombre)||'expediente',safe(l.med),safe(l.fac)].join('_');const g=grupos[k]||(grupos[k]={pdf:false,imgs:[]});g.pdf=g.pdf||l.pdf;if(i.blob)g.imgs.push(i)}
+ for(const {l,i} of todas){const k=[safe(e.nombre)||'expediente',safe(l.med),safe(l.fac)].join('_');const g=grupos[k]||(grupos[k]={pdf:false,fac:l.fac,imgs:[]});g.pdf=g.pdf||l.pdf;if(i.blob)g.imgs.push(i)}
  for(const [k,g] of Object.entries(grupos)){
   if(!g.pdf||!g.imgs.length)continue;
   btn.textContent='PDF…';
-  try{if(!window.jspdf)throw 0;zip.file(k+'.pdf',await opfhPdfFotos(g.imgs))}catch{toast('No se pudo crear el PDF de '+k)}
+  try{if(!window.jspdf)throw 0;zip.file(k+'.pdf',await opfhPdfFotos(g.imgs,g.fac))}catch{toast('No se pudo crear el PDF de '+k)}
  }
  const a=document.createElement('a');a.href=URL.createObjectURL(await zip.generateAsync({type:'blob'}));a.download=(safe(e.nombre)||'expediente')+'.zip';a.click();
  btn.textContent=txt;btn.disabled=false;
